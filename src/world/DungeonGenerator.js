@@ -255,6 +255,17 @@ export class DungeonGenerator {
       this._placeInRoom(crystalRooms[i % crystalRooms.length], TILE.CRYSTAL);
     }
 
+    // Supply chests and wall-freeze levers (optional objectives)
+    const extraRooms = this.rooms.filter(r => r !== spawnRoom && r !== exitRoom);
+    this._rng.shuffle(extraRooms);
+    let ei = 0;
+    for (let i = 0; i < (this.opts.chests ?? 1) && extraRooms.length; i++) {
+      this._placeInRoom(extraRooms[ei++ % extraRooms.length], TILE.CHEST);
+    }
+    for (let i = 0; i < (this.opts.switches ?? 0) && extraRooms.length; i++) {
+      this._placeInRoom(extraRooms[ei++ % extraRooms.length], TILE.SWITCH);
+    }
+
     // Story notes (entities, not tiles)
     const noteCount = this.opts.notes ?? 2;
     const noteRooms = this.rooms.filter(r => r !== spawnRoom);

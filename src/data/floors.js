@@ -6,6 +6,7 @@
 export const FLOORS = [
   {
     id: 1,
+    chests: 1,
     name: 'The Forgotten Entry',
     subtitle: 'Floor 1',
     objective: 'Find the key, unlock the sealed door, descend.',
@@ -21,6 +22,7 @@ export const FLOORS = [
   },
   {
     id: 2,
+    chests: 2,
     name: 'The Echo Halls',
     subtitle: 'Floor 2',
     objective: 'Find the key. Crystals repeat your pulses — use them.',
@@ -36,6 +38,8 @@ export const FLOORS = [
   },
   {
     id: 3,
+    chests: 2,
+    switches: 2,
     name: 'The Shifting Maze',
     subtitle: 'Floor 3',
     objective: 'Find the key. Do not trust your memory.',
@@ -51,6 +55,7 @@ export const FLOORS = [
   },
   {
     id: 4,
+    chests: 2,
     name: 'The Silent Depths',
     subtitle: 'Floor 4',
     objective: 'Find the key. Sound dies in the dead zones.',
@@ -66,6 +71,7 @@ export const FLOORS = [
   },
   {
     id: 5,
+    chests: 1,
     name: 'The Resonance Chamber',
     subtitle: 'Floor 5',
     objective: 'Reach the chamber. Silence The Resonance with its own crystals.',

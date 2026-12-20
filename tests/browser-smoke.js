@@ -88,6 +88,7 @@ window.__t = {
     }
     return false;
   },
+  stand(tx, ty) { __echo.player.x = tx * 16 + 8; __echo.player.y = ty * 16 + 8; },
   peace() { for (const e of __echo.enemies) { e.alive = false; } },
   dismissCard() { const fc = __echo.ui.screens.floorCard; fc._shownAt = 0; fc._done(); },
 };
@@ -95,7 +96,7 @@ true;`;
 
 async function clearFloor(TILE) {
   await evaluate(`__t.peace()`);
-  await evaluate(`(() => { const k = __t.tileOf(${TILE.KEY}); __t.goTo(k.tx, k.ty); })()`);
+  await evaluate(`(() => { const k = __t.tileOf(${TILE.KEY}); __t.stand(k.tx, k.ty); })()`);
   await sleep(120);
   await evaluate(`__echo.input.triggerAction('interact')`);
   await sleep(120);
@@ -200,10 +201,38 @@ async function clearFloor(TILE) {
     await sleep(400);
     await shot('09-hud');
     for (let f = 1; f <= 4; f++) {
+      // Chest: opening it removes it and rewards the player
+      const chest = await evaluate(`(() => { const c = __t.tileOf(6); if (!c) return null; __t.stand(c.tx, c.ty);
+        return { stones: __echo.player.stonesRemaining, hp: __echo.player.health }; })()`);
+      if (chest) {
+        await sleep(120);
+        await evaluate(`__echo.input.triggerAction('interact')`);
+        await sleep(150);
+        const after = await evaluate(`({ stones: __echo.player.stonesRemaining, hp: __echo.player.health, left: __echo.dungeon.findTiles(6).length })`);
+        check(after.stones > chest.stones || after.hp > chest.hp, `floor ${f}: chest gives a reward`);
+      }
+      if (f === 3) {
+        const lever = await evaluate(`(() => { const s = __t.tileOf(8); if (!s) return false; __t.stand(s.tx, s.ty); return true; })()`);
+        check(lever, 'floor 3 has a lever');
+        await sleep(120);
+        await evaluate(`__echo.input.triggerAction('interact')`);
+        await sleep(150);
+        check(await evaluate(`__echo._wallsFrozenMs > 0 && __echo.tileMap.leverActive`), 'lever freezes the walls');
+        await shot('12b-lever');
+      }
+      if (f === 4) {
+        // Sprite showcase: bring one of each creature next to the player and reveal them
+        await evaluate(`(() => { const g = __echo, p = g.player; let i = 0;
+          for (const e of g.enemies) { const a = i++ * 1.3; const nx = p.x + Math.cos(a) * 34, ny = p.y + Math.sin(a) * 26;
+            if (g.dungeon.isWalkable(Math.floor(nx/16), Math.floor(ny/16))) { e.x = nx; e.y = ny; }
+            e.revealedUntil = g.timeMs + 99999; } })()`);
+        await sleep(400);
+        await shot('12c-creatures');
+      }
       const r = await clearFloor(TILE);
       check(r.hasKey, `floor ${f}: key picked up`);
       if (r.doorsBefore) check(r.doorsLeft < r.doorsBefore, `floor ${f}: door opened`);
-      await evaluate(`(() => { const e = __t.tileOf(${TILE.EXIT}); __t.goTo(e.tx, e.ty); })()`);
+      await evaluate(`(() => { const e = __t.tileOf(${TILE.EXIT}); __t.stand(e.tx, e.ty); })()`);
       await sleep(150);
       await evaluate(`__echo.input.triggerAction('interact')`);
       await sleep(400);
@@ -229,7 +258,7 @@ async function clearFloor(TILE) {
     for (let round = 0; round < 3; round++) {
       const crystals = await evaluate(`__echo.crystals.length`);
       for (let c = 0; c < crystals; c++) {
-        await evaluate(`(() => { const c = __echo.crystals[${c}]; __t.goTo(c.tx, c.ty); __echo.player.isInvincible = true; __echo.player._iframeTimer = 99999; })()`);
+        await evaluate(`(() => { const c = __echo.crystals[${c}]; __t.stand(c.tx, c.ty); __echo.player.isInvincible = true; __echo.player._iframeTimer = 99999; })()`);
         await sleep(120);
         await evaluate(`__echo.input.triggerAction('interact')`);
         await sleep(200);
@@ -239,6 +268,7 @@ async function clearFloor(TILE) {
       await sleep(3300);
     }
     check(await evaluate(`__echo.boss.isDefeated`), 'boss defeated after 3 crystal rounds');
+    check(await evaluate(`(() => { const g = __echo; g.boss.phase = 2; g._corruptMemory(g.player, 10); return true; })()`), 'memory corruption runs');
     await sleep(7000);
     check(await evaluate(`__echo.gameState`) === 'VICTORY', 'victory reached');
     await sleep(6500);

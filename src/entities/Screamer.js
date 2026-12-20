@@ -4,6 +4,7 @@
 // ============================================================
 import { Enemy, ENEMY_STATE } from './Enemy.js';
 import { CONFIG } from '../config.js';
+import { spriteStrip, drawFrame, SCREAMER_FRAMES, SCREAMER_PAL, SCREAMER_PAL_ALERT } from './sprites.js';
 
 const DETECT_RANGE   = 55;
 const SCREAM_RANGE   = 180;
@@ -58,11 +59,11 @@ export class Screamer extends Enemy {
 
         if (this._screamTimer < 2000) {
           // Shake in place
-          const shake = Math.sin(this._screamTimer * 0.04) * 1.5;
-          this.x += shake;
+          this._shakeOff = Math.sin(this._screamTimer * 0.04) * 1.5;   // visual only
         } else {
           // Scream done
           this._screaming   = false;
+          this._shakeOff    = 0;
           this.state        = ENEMY_STATE.RETURNING;
           this._stateTimer  = 0;
           this._screamCd    = 8000;
@@ -110,45 +111,35 @@ export class Screamer extends Enemy {
   }
 
   _drawBody(ctx, x, y) {
-    const t     = this._animTime / 1000;
-    const pulse = 0.5 + 0.5 * Math.sin(t * 5);
-
     this._drawShadow(ctx, x, y);
 
-    // Warning ring when screaming
+    // Shockwave rings while screaming
     if (this._screaming) {
-      const r = 8 + this._screamTimer * 0.08;
-      ctx.strokeStyle = `rgba(227,75,85,${0.6 - this._screamTimer * 0.0003})`;
-      ctx.lineWidth   = 2;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.stroke();
+      for (let k = 0; k < 2; k++) {
+        const r = 8 + ((this._screamTimer + k * 350) % 700) * 0.12;
+        ctx.strokeStyle = `rgba(227,75,85,${Math.max(0, 0.7 - r / 100).toFixed(2)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
 
-    // Body (rounder, pale)
-    ctx.fillStyle = this._screaming ? '#E34B55' : '#4A1A1A';
-    ctx.beginPath();
-    ctx.arc(x, y, 6, 0, Math.PI * 2);
-    ctx.fill();
+    const strip = this._screaming
+      ? spriteStrip('screamer-alert', SCREAMER_FRAMES, SCREAMER_PAL_ALERT)
+      : spriteStrip('screamer', SCREAMER_FRAMES, SCREAMER_PAL);
+    const f = this._screaming ? 1 : 0;
+    // Idle "breathing": the sac swells
+    const breathe = this._screaming ? 0 : Math.round(Math.sin(this._animTime / 400));
+    drawFrame(ctx, strip, f, x + Math.round(this._shakeOff || 0), y + breathe * 0.5, { footOffset: 6 });
 
-    // "Mouth" (always open)
-    ctx.fillStyle = '#1A0A0A';
-    ctx.beginPath();
-    ctx.arc(x, y + 2, 3, 0, Math.PI);
-    ctx.fill();
-
-    // Eyes (wide, fear-like)
-    ctx.fillStyle = `rgba(227,75,85,${0.7 + pulse * 0.3})`;
-    ctx.beginPath();
-    ctx.arc(x - 3, y - 2, 2, 0, Math.PI * 2);
-    ctx.arc(x + 3, y - 2, 2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Detection indicator
+    // Noticing meter
     if (this._detectedTimer > 0 && !this._screaming) {
       const frac = Math.min(1, this._detectedTimer / 500);
-      ctx.fillStyle = `rgba(227,75,85,${frac * 0.7})`;
-      ctx.fillRect(x - 6, y - 15, 12 * frac, 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(x - 7, y - 16, 14, 3);
+      ctx.fillStyle = `rgba(227,75,85,${(0.5 + frac * 0.5).toFixed(2)})`;
+      ctx.fillRect(x - 6, y - 15, Math.round(12 * frac), 1);
     }
   }
 }

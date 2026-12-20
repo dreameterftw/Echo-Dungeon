@@ -74,6 +74,7 @@ export class Collision {
   getInteractableTile(wx, wy, range = TS * 1.5) {
     const cx = Math.floor(wx / TS);
     const cy = Math.floor(wy / TS);
+    let best = null, bestDist = Infinity;
 
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -85,13 +86,14 @@ export class Collision {
           const tileCx = (tx + 0.5) * TS;
           const tileCy = (ty + 0.5) * TS;
           const dist = Math.hypot(wx - tileCx, wy - tileCy);
-          if (dist <= range) {
-            return { tx, ty, tile };
+          if (dist <= range && dist < bestDist) {
+            bestDist = dist;
+            best = { tx, ty, tile };
           }
         }
       }
     }
-    return null;
+    return best;
   }
 
   /** Raycast: returns first solid tile hit from (ox,oy) in direction (ndx,ndy) up to maxDist */

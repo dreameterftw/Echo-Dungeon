@@ -4,6 +4,7 @@
 // ============================================================
 import { Enemy, ENEMY_STATE } from './Enemy.js';
 import { CONFIG } from '../config.js';
+import { spriteStrip, drawFrame, STALKER_FRAMES, STALKER_PAL, STALKER_PAL_HUNT } from './sprites.js';
 
 const VISION_RANGE = 90;
 const VISION_ANGLE = Math.PI / 2.5;   // ~72 degree cone
@@ -167,46 +168,33 @@ export class Stalker extends Enemy {
   }
 
   _drawBody(ctx, x, y) {
-    const t = this._animTime / 1000;
-
+    const hunting = this.state === ENEMY_STATE.HUNTING;
     this._drawShadow(ctx, x, y);
 
-    // Vision cone
+    // Vision cone (only while revealed — the player sees what it sees)
     if (this.isRevealed) {
-      const coneColor = this.state === ENEMY_STATE.HUNTING
-        ? 'rgba(227,75,85,0.15)'
-        : 'rgba(255,220,100,0.1)';
-
-      ctx.fillStyle = coneColor;
+      ctx.fillStyle = hunting ? 'rgba(227,75,85,0.15)' : 'rgba(255,220,100,0.07)';
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.arc(x, y, VISION_RANGE * 0.7, this._facing - VISION_ANGLE / 2, this._facing + VISION_ANGLE / 2);
+      ctx.moveTo(x, y - 6);
+      ctx.arc(x, y - 6, VISION_RANGE, this._facing - VISION_ANGLE / 2, this._facing + VISION_ANGLE / 2);
       ctx.closePath();
       ctx.fill();
     }
 
-    // Body
-    const color = this.state === ENEMY_STATE.HUNTING ? '#D44040' : '#4A3060';
-    ctx.fillStyle = color;
-    ctx.fillRect(x - 5, y - 6, 10, 12);
+    const strip = hunting
+      ? spriteStrip('stalker-hunt', STALKER_FRAMES, STALKER_PAL_HUNT)
+      : spriteStrip('stalker', STALKER_FRAMES, STALKER_PAL);
+    const moving = this.state !== ENEMY_STATE.IDLE;
+    const f = moving ? Math.floor(this._animTime / (hunting ? 110 : 220)) % 2 : 0;
+    const flip = Math.cos(this._facing) < 0;
+    drawFrame(ctx, strip, f, x, y, { flip, footOffset: 7 });
 
-    // Eyes
-    const eyeX = x + Math.cos(this._facing) * 4;
-    const eyeY = y + Math.sin(this._facing) * 4;
-    const ec   = this.state === ENEMY_STATE.HUNTING ? '#FF6060' : '#FFDD44';
-    ctx.fillStyle = ec;
-    ctx.beginPath();
-    ctx.arc(eyeX, eyeY, 2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Claws
-    ctx.strokeStyle = this.state === ENEMY_STATE.HUNTING ? '#E34B55' : '#6A5080';
-    ctx.lineWidth   = 1;
-    ctx.beginPath();
-    ctx.moveTo(x - 5, y - 2);
-    ctx.lineTo(x - 8, y - 4);
-    ctx.moveTo(x + 5, y - 2);
-    ctx.lineTo(x + 8, y - 4);
-    ctx.stroke();
+    // Single glowing eye, looking where it faces
+    const ex = Math.round(x + Math.cos(this._facing) * 2);
+    const ey = Math.round(y - 13 + Math.sin(this._facing) * 1);
+    ctx.fillStyle = hunting ? '#FF6060' : '#FFDD44';
+    ctx.fillRect(ex - 1, ey, 3, 2);
+    ctx.fillStyle = hunting ? 'rgba(255,96,96,0.3)' : 'rgba(255,221,68,0.25)';
+    ctx.fillRect(ex - 2, ey - 1, 5, 4);
   }
 }

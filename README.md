@@ -49,10 +49,13 @@ Find the **key**, open the **sealed door**, and take the **stairs** down. Five f
 2. **The Echo Halls**: resonance crystals re-emit your pulses; misleading echoes
 3. **The Shifting Maze**: moving walls, the Stalker
 4. **The Silent Depths**: dead zones that swallow sonar, Screamers
-5. **The Resonance Chamber**: the boss. Strike the three crystals to crack its cores.
+5. **The Resonance Chamber**: the boss. Strike all three crystals to crack a core (three cores). It imitates your pulses, lures guards with fake echoes, and from phase 2 it edits your memory of the room. Vary your pulses: it learns rhythms.
 
 ## Features
 - Procedural, **seeded**, provably solvable dungeons (flood-fill validated)
+- Pixel-art creatures with distinct silhouettes and **positional audio**: each creature has its own sound that pans and grows louder as it approaches (sound dies in dead zones)
+- Supply chests (stones or health, but they creak) and levers that freeze the shifting walls
+- A boss that imitates your pulses, learns repeated sounds, and **rewrites your remembered map**
 - Three visibility states: visible, remembered (can be outdated), unknown
 - FSM enemy AI with BFS pathfinding and sound propagation scaled by loudness
 - 100% procedural pixel art and Web Audio sound. No external assets.
