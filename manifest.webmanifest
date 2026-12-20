@@ -1,0 +1,13 @@
+{
+  "name": "Echo Dungeon",
+  "short_name": "Echo Dungeon",
+  "description": "Sound is your only vision. But the dungeon is listening.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#090B12",
+  "theme_color": "#090B12",
+  "icons": [
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

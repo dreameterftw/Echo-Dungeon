@@ -27,10 +27,18 @@ export class Camera {
     this._targetY = entity.y - hh;
   }
 
+  /** Jump straight to an entity (no smoothing) */
+  snap(entity) {
+    this.follow(entity);
+    this.x = this._targetX;
+    this.y = this._targetY;
+  }
+
   update(dt) {
-    // Smooth follow
-    this.x += (this._targetX - this.x) * this.lerp;
-    this.y += (this._targetY - this.y) * this.lerp;
+    // Frame-rate independent smooth follow
+    const k = 1 - Math.pow(1 - this.lerp, dt / 16.67);
+    this.x += (this._targetX - this.x) * k;
+    this.y += (this._targetY - this.y) * k;
 
     // Shake
     if (this._shakeTime > 0) {

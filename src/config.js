@@ -15,7 +15,7 @@ export const CONFIG = {
   PLAYER_SPEED:        90,   // px/s at internal res
   PLAYER_HEALTH:        3,
   PLAYER_IFRAMES:    1200,   // ms invincibility after hit
-  LANTERN_RADIUS:      40,   // px
+  LANTERN_RADIUS:      52,   // px
   LANTERN_FLICKER:   0.08,
 
   // Sonar pulses
@@ -27,7 +27,8 @@ export const CONFIG = {
   PULSE_COOLDOWNS: { whisper: 400, normal: 700, scream: 1800 },
 
   // Noise / alert
-  NOISE_DECAY:    0.004,   // per ms
+  NOISE_DECAY:    0.0006,  // noise meter decay per ms
+  NOISE_RANGE:    260,     // px a noise of intensity 1.0 carries for a listener
   ENEMY_HEAR_DIST: { listener: 200, stalker: 130, screamer: 90 },
 
   // Enemies
@@ -77,9 +78,9 @@ export const CONFIG = {
     ENEMY_AVOID:    200,
     COLLECTIBLE:    150,
     TIME_BONUS:    5000,  // divided by seconds taken
-    NOISE_PENALTY:   50,  // per unit of noise
+    NOISE_PENALTY:   25,  // per unit of noise
   },
 
   // Demo mode shortcuts
-  DEMO_MODE: false,  // set true in dev
+  DEMO_MODE: false,  // enabled at runtime with ?demo=1
 };

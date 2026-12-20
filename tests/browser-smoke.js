@@ -1,0 +1,290 @@
+// ============================================================
+// Browser smoke test: drives a real headless Chromium through the
+// full loop (menu → class select → 5 floors → boss → victory, and
+// a death run), failing on any console error.
+//
+// Usage:  python -m http.server 8080   (in repo root, separate terminal)
+//         node tests/browser-smoke.js [browserPath] [outDir]
+// ============================================================
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const BROWSER = process.argv[2] ||
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const OUT  = process.argv[3] || 'tests/screenshots';
+const URL_ = 'http://localhost:8080/?demo=1';
+const PORT = 9333;
+mkdirSync(OUT, { recursive: true });
+
+const profile = mkdtempSync(join(tmpdir(), 'echo-smoke-'));
+const browser = spawn(BROWSER, [
+  '--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
+  '--window-size=1440,810', '--autoplay-policy=no-user-gesture-required', 'about:blank',
+], { stdio: 'ignore' });
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let ws, msgId = 0;
+const pending = new Map();
+const errors = [];
+
+async function connect() {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+      const page = list.find(t => t.type === 'page');
+      if (page) {
+        ws = new WebSocket(page.webSocketDebuggerUrl);
+        await new Promise(r => ws.addEventListener('open', r, { once: true }));
+        ws.addEventListener('message', (ev) => {
+          const m = JSON.parse(ev.data);
+          if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+          if (m.method === 'Runtime.exceptionThrown') errors.push('EXCEPTION ' + JSON.stringify(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+          if (m.method === 'Runtime.consoleAPICalled' && (m.params.type === 'error' || m.params.type === 'warning' || m.params.type === 'warn'))
+            errors.push(`console.${m.params.type}: ` + m.params.args.map(a => a.value ?? a.description).join(' '));
+          if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errors.push('LOG ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
+        });
+        return;
+      }
+    } catch { /* not up yet */ }
+    await sleep(250);
+  }
+  throw new Error('Could not connect to browser');
+}
+
+function send(method, params = {}) {
+  return new Promise((resolve) => {
+    const id = ++msgId;
+    pending.set(id, resolve);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+async function evaluate(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.result?.exceptionDetails) throw new Error('eval failed: ' + expr + '\n' + JSON.stringify(r.result.exceptionDetails.exception?.description));
+  return r.result?.result?.value;
+}
+
+async function shot(name) {
+  const r = await send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(OUT, name + '.png'), Buffer.from(r.result.data, 'base64'));
+}
+
+const check = (cond, msg) => { if (!cond) { errors.push('ASSERT ' + msg); console.log('  ✗', msg); } else console.log('  ✓', msg); };
+
+// Teleport helpers run inside the page
+const HELPERS = `
+window.__t = {
+  g: () => window.__echo,
+  tileOf(type) { const d = __echo.dungeon; return d.findTiles(type)[0]; },
+  goTo(tx, ty) {
+    const g = __echo, d = g.dungeon;
+    // stand on a walkable neighbour tile
+    const opts = [[0,1],[1,0],[-1,0],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]];
+    for (const [dx, dy] of opts) {
+      if (d.isWalkable(tx+dx, ty+dy)) { g.player.x = (tx+dx)*16+8; g.player.y = (ty+dy)*16+8; return true; }
+    }
+    return false;
+  },
+  peace() { for (const e of __echo.enemies) { e.alive = false; } },
+  dismissCard() { const fc = __echo.ui.screens.floorCard; fc._shownAt = 0; fc._done(); },
+};
+true;`;
+
+async function clearFloor(TILE) {
+  await evaluate(`__t.peace()`);
+  await evaluate(`(() => { const k = __t.tileOf(${TILE.KEY}); __t.goTo(k.tx, k.ty); })()`);
+  await sleep(120);
+  await evaluate(`__echo.input.triggerAction('interact')`);
+  await sleep(120);
+  const hasKey = await evaluate(`__echo.player.hasKey`);
+  const doors = await evaluate(`__echo.dungeon.findTiles(3).length`);
+  if (doors) {
+    await evaluate(`(() => { const d = __echo.dungeon.findTiles(3)[0]; __t.goTo(d.tx, d.ty); })()`);
+    await sleep(120);
+    await evaluate(`__echo.input.triggerAction('interact')`);
+    await sleep(120);
+  }
+  return { hasKey, doorsLeft: await evaluate(`__echo.dungeon.findTiles(3).length`), doorsBefore: doors };
+}
+
+(async () => {
+  const TILE = { DOOR: 3, EXIT: 4, KEY: 9, CRYSTAL: 7 };
+  try {
+    await connect();
+    await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
+    await send('Page.navigate', { url: URL_ });
+    await sleep(2500);
+    await evaluate(HELPERS);
+
+    console.log('Menu');
+    check(await evaluate(`__echo.gameState`) === 'MENU', 'starts in MENU');
+    check(await evaluate(`!document.getElementById('mainMenu').classList.contains('hidden')`), 'main menu visible');
+    await sleep(2500);
+    await shot('01-menu');
+
+    // Every menu button must open something
+    for (const [label, screen] of [['How to Play', 'howTo'], ['Settings', 'settings'], ['Records', 'records'], ['Credits', 'credits']]) {
+      await evaluate(`[...document.querySelectorAll('#mainMenu button')].find(b => b.textContent.startsWith('${label}')).click()`);
+      await sleep(250);
+      check(await evaluate(`__echo.ui.current`) === screen, `"${label}" opens ${screen}`);
+      if (screen === 'howTo') await shot('02-howto');
+      await evaluate(`[...document.querySelectorAll('#${screen} button')].find(b => /Back|Got it/.test(b.textContent)).click()`);
+      await sleep(200);
+      check(await evaluate(`__echo.ui.current`) === 'mainMenu', `back from ${screen}`);
+    }
+
+    console.log('Class select');
+    await evaluate(`[...document.querySelectorAll('#mainMenu button')].find(b => b.textContent.startsWith('Play')).click()`);
+    await sleep(500);
+    await shot('03-class-select');
+    await evaluate(`document.querySelectorAll('.class-card')[1].click()`);  // scout
+    await sleep(1200);
+    check(await evaluate(`__echo.gameState`) === 'FLOOR_TRANSITION', 'floor card shown');
+    await shot('04-floor-card');
+    await evaluate(`__t.dismissCard()`);
+    await sleep(300);
+    check(await evaluate(`__echo.gameState`) === 'PLAYING', 'playing floor 1');
+
+    console.log('Gameplay');
+    await evaluate(`__echo.input.keys['d'] = true`); await sleep(700);
+    await evaluate(`__echo.input.keys['d'] = false; __echo.input.keys['s'] = true`); await sleep(500);
+    await evaluate(`__echo.input.keys['s'] = false`);
+    const moved = await evaluate(`Math.hypot(__echo.player.x - __echo.dungeon.playerStart.x, __echo.player.y - __echo.dungeon.playerStart.y)`);
+    check(moved > 10, `player moves (${moved.toFixed(1)}px)`);
+    await shot('05-dark-start');
+    await evaluate(`__echo.input.triggerAction('pulseNormal')`);
+    await sleep(700);
+    check(await evaluate(`__echo.noiseSystem.totalNoise > 0.5`), 'pulse makes noise');
+    await shot('06-sonar-pulse');
+    await evaluate(`__echo.input.triggerAction('pulseScream')`);
+    await sleep(900);
+    await shot('07-scream');
+    await evaluate(`__echo.input.triggerAction('throwStone')`);
+    await sleep(800);
+    check(await evaluate(`__echo.player.stonesRemaining`) === 2, 'stone thrown');
+    await evaluate(`__echo.input.triggerAction('ability')`);
+    await sleep(300);
+    // Wall collision: try walking into a wall for 2s, player must stay on walkable tiles
+    await evaluate(`__echo.input.keys['a'] = true`); await sleep(2000); await evaluate(`__echo.input.keys['a'] = false`);
+    check(await evaluate(`__echo.dungeon.isWalkable(Math.floor(__echo.player.x/16), Math.floor(__echo.player.y/16))`), 'player never inside a wall');
+
+    // Enemy reacts to a stone landing near it
+    const reacted = await evaluate(`(() => {
+      const g = __echo, e = g.enemies.find(e => e.type === 'listener');
+      g.noiseSystem.emitNoise(e.x + 20, e.y, 0.8, 'stone');
+      for (let i = 0; i < 5; i++) e.update(16, g);
+      return e.state;
+    })()`);
+    check(reacted === 'investigating', `listener investigates a stone (${reacted})`);
+    // Whisper far away is NOT heard
+    const ignored = await evaluate(`(() => {
+      const g = __echo, e = g.enemies.find(e => e.type === 'listener');
+      e.state = 'idle'; g.noiseSystem.reset();
+      g.noiseSystem.emitNoise(e.x + 150, e.y, 0.25, 'pulse_whisper');
+      for (let i = 0; i < 5; i++) e.update(16, g);
+      return e.state;
+    })()`);
+    check(ignored !== 'investigating', `distant whisper not heard (${ignored})`);
+
+    console.log('Pause');
+    await evaluate(`__echo.input.triggerAction('pause')`); await sleep(300);
+    check(await evaluate(`__echo.gameState`) === 'PAUSED', 'pause works');
+    await shot('08-pause');
+    await evaluate(`[...document.querySelectorAll('#pauseMenu button')].find(b => b.textContent === 'Resume').click()`); await sleep(200);
+    check(await evaluate(`__echo.gameState`) === 'PLAYING', 'resume works');
+
+    console.log('Progression');
+    await sleep(400);
+    await shot('09-hud');
+    for (let f = 1; f <= 4; f++) {
+      const r = await clearFloor(TILE);
+      check(r.hasKey, `floor ${f}: key picked up`);
+      if (r.doorsBefore) check(r.doorsLeft < r.doorsBefore, `floor ${f}: door opened`);
+      await evaluate(`(() => { const e = __t.tileOf(${TILE.EXIT}); __t.goTo(e.tx, e.ty); })()`);
+      await sleep(150);
+      await evaluate(`__echo.input.triggerAction('interact')`);
+      await sleep(400);
+      check(await evaluate(`__echo.currentFloor`) === f + 1, `advanced to floor ${f + 1}`);
+      if (f === 2) await shot('10-floor3-card');
+      await evaluate(`__t.dismissCard()`);
+      await sleep(600);
+      if (f === 2) {
+        await evaluate(`__echo.input.triggerAction('pulseScream')`); await sleep(900);
+        await shot('11-floor3-play');
+        check(await evaluate(`!!__echo.shifting && __echo.shifting.segments.length > 0`), 'floor 3 has shifting walls');
+      }
+      if (f === 3) {
+        check(await evaluate(`__echo.deadZones.length > 0`), 'floor 4 has dead zones');
+        await evaluate(`__echo.input.triggerAction('pulseNormal')`); await sleep(900);
+        await shot('12-floor4-play');
+      }
+    }
+
+    console.log('Boss');
+    check(await evaluate(`!!__echo.boss`), 'boss exists on floor 5');
+    await clearFloor(TILE);
+    for (let round = 0; round < 3; round++) {
+      const crystals = await evaluate(`__echo.crystals.length`);
+      for (let c = 0; c < crystals; c++) {
+        await evaluate(`(() => { const c = __echo.crystals[${c}]; __t.goTo(c.tx, c.ty); __echo.player.isInvincible = true; __echo.player._iframeTimer = 99999; })()`);
+        await sleep(120);
+        await evaluate(`__echo.input.triggerAction('interact')`);
+        await sleep(200);
+        if (round === 0 && c === 1) { await sleep(1200); await shot('13-boss'); }
+      }
+      // Wait out the vulnerable phase
+      await sleep(3300);
+    }
+    check(await evaluate(`__echo.boss.isDefeated`), 'boss defeated after 3 crystal rounds');
+    await sleep(7000);
+    check(await evaluate(`__echo.gameState`) === 'VICTORY', 'victory reached');
+    await sleep(6500);
+    await shot('14-victory');
+
+    console.log('Death run');
+    await evaluate(`[...document.querySelectorAll('#victoryScreen button')].find(b => b.textContent === 'Play again').click()`);
+    await sleep(400);
+    await evaluate(`__t.dismissCard()`);
+    await sleep(300);
+    await evaluate(`(() => { const p = __echo.player; for (let i = 0; i < 3; i++) { p._iframeTimer = 0; p.isInvincible = false; p.takeDamage(1); } })()`);
+    await sleep(2200);
+    check(await evaluate(`__echo.gameState`) === 'GAME_OVER', 'death leads to GAME_OVER');
+    check(await evaluate(`!document.getElementById('deathScreen').classList.contains('hidden')`), 'death screen visible');
+    await shot('15-death');
+    await evaluate(`[...document.querySelectorAll('#deathScreen button')].find(b => b.textContent === 'Return home').click()`);
+    await sleep(300);
+    check(await evaluate(`__echo.gameState`) === 'MENU', 'return home works');
+    check(await evaluate(`__echo.score.getLeaderboard().length`) >= 2, 'runs saved to local leaderboard');
+
+    // Mobile layout
+    console.log('Mobile');
+    await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await send('Page.navigate', { url: URL_ });
+    await sleep(2500);
+    await evaluate(HELPERS);
+    await evaluate(`__echo.startRun('trickster', { seed: 99 })`);
+    await sleep(300);
+    await evaluate(`__t.dismissCard()`);
+    await sleep(500);
+    check(await evaluate(`!document.getElementById('mobileControls').classList.contains('hidden')`), 'mobile controls visible on touch device');
+    await evaluate(`__echo.input.triggerAction('pulseNormal')`);
+    await sleep(700);
+    await shot('16-mobile');
+
+    // FPS sample
+    await send('Emulation.clearDeviceMetricsOverride');
+    const fps = await evaluate(`new Promise(r => setTimeout(() => r(__echo.loop.fps), 1500))`);
+    console.log('  fps (headless, approximate):', fps);
+  } catch (e) {
+    errors.push('DRIVER ' + e.message);
+  } finally {
+    console.log(errors.length ? `\n${errors.length} problem(s):\n` + errors.join('\n') : '\nNo console errors. Smoke test passed.');
+    try { ws?.close(); } catch {}
+    browser.kill();
+    process.exit(errors.length ? 1 : 0);
+  }
+})();

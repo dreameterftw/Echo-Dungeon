@@ -110,6 +110,63 @@ export class Collision {
     return null;
   }
 
+  /**
+   * BFS path on the tile grid (8-way without corner cutting).
+   * Returns array of world-space waypoints (tile centres), [] if already there,
+   * or null if unreachable / search budget exceeded.
+   */
+  findPath(sx, sy, gx, gy, maxNodes = 2500) {
+    const d = this.dungeon;
+    const w = d.mapW, h = d.mapH;
+    const stx = Math.floor(sx / TS), sty = Math.floor(sy / TS);
+    let gtx = Math.floor(gx / TS), gty = Math.floor(gy / TS);
+    if (stx === gtx && sty === gty) return [];
+
+    const passable = (x, y) => {
+      const t = d.getTile(x, y);
+      return t !== TILE.WALL && t !== TILE.DOOR;
+    };
+    if (!passable(gtx, gty)) return null;
+
+    if (!this._prev || this._prev.length !== w * h) {
+      this._prev  = new Int32Array(w * h);
+      this._queue = new Int32Array(w * h);
+    }
+    const prev = this._prev.fill(-1);
+    const queue = this._queue;
+    let head = 0, tail = 0;
+    const start = sty * w + stx, goal = gty * w + gtx;
+    prev[start] = start;
+    queue[tail++] = start;
+    const DX = [1, -1, 0, 0, 1, 1, -1, -1];
+    const DY = [0, 0, 1, -1, 1, -1, 1, -1];
+
+    while (head < tail && tail < maxNodes) {
+      const i = queue[head++];
+      if (i === goal) break;
+      const x = i % w, y = (i / w) | 0;
+      for (let k = 0; k < 8; k++) {
+        const nx = x + DX[k], ny = y + DY[k];
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const ni = ny * w + nx;
+        if (prev[ni] !== -1 || !passable(nx, ny)) continue;
+        if (k >= 4 && (!passable(x + DX[k], y) || !passable(x, y + DY[k]))) continue;
+        prev[ni] = i;
+        queue[tail++] = ni;
+      }
+    }
+    if (prev[goal] === -1) return null;
+
+    const path = [];
+    for (let i = goal; i !== start; i = prev[i]) {
+      path.push({ x: (i % w) * TS + TS / 2, y: ((i / w) | 0) * TS + TS / 2 });
+    }
+    path.reverse();
+    // Final waypoint is the exact goal
+    path[path.length - 1] = { x: gx, y: gy };
+    return path;
+  }
+
   /** Check if two world positions have line of sight */
   hasLOS(x1, y1, x2, y2) {
     const dx   = x2 - x1;

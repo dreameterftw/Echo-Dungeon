@@ -185,6 +185,8 @@ export class Boss extends Enemy {
     }
   }
 
+  _drawStateIndicator() { /* boss shows its own core orbs */ }
+
   _drawBody(ctx, x, y) {
     if (this._alpha < 0.01) return;
 

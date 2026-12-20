@@ -22,6 +22,7 @@ export class AudioManager {
 
     // Active sources for cleanup
     this._sources = new Set();
+    this._scale = 1;
 
     // Load from storage
     this._loadSettings();
@@ -65,9 +66,11 @@ export class AudioManager {
 
   // ── Sonar Pulses ─────────────────────────────────────────
 
-  playPulse(type = 'normal') {
+  /** @param vol 0..1 loudness multiplier (dead zones / silent pulses) */
+  playPulse(type = 'normal', vol = 1) {
     if (!this._ready) return;
     const t = this._ctx.currentTime;
+    this._scale = vol;
 
     switch (type) {
       case 'whisper':
@@ -85,6 +88,15 @@ export class AudioManager {
         this._playNoise(0.1, 0.3, t, 0.4);
         break;
     }
+    // Delayed reflections — the dungeon answers back
+    if (vol > 0.5) {
+      const base = type === 'whisper' ? 880 : type === 'scream' ? 330 : 440;
+      const n = type === 'scream' ? 3 : type === 'normal' ? 2 : 1;
+      for (let i = 1; i <= n; i++) {
+        this._playTone(base * (1 - i * 0.02), 0.04 / i, 0.5, 'sine', t + 0.25 * i + 0.1, 0.4);
+      }
+    }
+    this._scale = 1;
   }
 
   // ── Echoes ───────────────────────────────────────────────
@@ -187,10 +199,51 @@ export class AudioManager {
     }
   }
 
-  playEnemyNear() {
+  /** Heartbeat-like proximity cue; vol 0..1 grows as a threat approaches */
+  playEnemyNear(vol = 0.6) {
     if (!this._ready) return;
-    this._playTone(180, 0.06, 0.4, 'sine', this._ctx.currentTime, 0.3);
+    const t = this._ctx.currentTime;
+    this._playTone(70, 0.18 * vol, 0.18, 'sine', t, 0.15);
+    this._playTone(62, 0.13 * vol, 0.2, 'sine', t + 0.18, 0.15);
   }
+
+  /** Grinding stone — walls shifting */
+  playRumble() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playNoise(0.25, 1.4, t, 1.0);
+    this._playTone(48, 0.2, 1.4, 'sawtooth', t, 1.0);
+  }
+
+  /** Off-key opera note (Screamer comedy beat) */
+  playOpera() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playTone(523, 0.12, 1.4, 'triangle', t, 1.0);
+    this._playTone(541, 0.10, 1.2, 'sine', t + 0.2, 0.9);
+  }
+
+  /** Something big approaches... */
+  playGrowl() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playTone(55, 0.25, 1.2, 'sawtooth', t, 1.0);
+    this._playNoise(0.12, 1.2, t, 1.0);
+  }
+
+  /** Whispering voices (ambient horror) */
+  playWhispers() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    for (let i = 0; i < 4; i++) this._playNoise(0.03, 0.25, t + i * 0.22, 0.2, this._ambGain);
+  }
+
+  /** Resume a suspended context (tab switch / iOS) */
+  resume() {
+    try { if (this._ctx && this._ctx.state === 'suspended') this._ctx.resume(); } catch {}
+  }
+
+  get ready() { return this._ready; }
 
   // ── Comedy ───────────────────────────────────────────────
 
@@ -280,6 +333,7 @@ export class AudioManager {
         const t = this._ctx.currentTime;
         const f = 400 + Math.random() * 600;
         this._playTone(f, 0.04, 0.3, 'sine', t, 0.4, this._ambGain);
+        if (Math.random() < 0.12) this.playWhispers();
         schedule();
       }, delay);
     };
@@ -355,7 +409,7 @@ export class AudioManager {
       osc.type            = type;
       osc.frequency.value = freq;
 
-      gain.gain.setValueAtTime(gainVal, startTime);
+      gain.gain.setValueAtTime(Math.max(0.0001, gainVal * (this._scale ?? 1)), startTime);
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
       osc.connect(gain);
@@ -380,7 +434,7 @@ export class AudioManager {
       osc.frequency.setValueAtTime(freqStart, startTime);
       osc.frequency.linearRampToValueAtTime(freqEnd, startTime + dur);
 
-      gain.gain.setValueAtTime(gainVal, startTime);
+      gain.gain.setValueAtTime(Math.max(0.0001, gainVal * (this._scale ?? 1)), startTime);
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
 
       osc.connect(gain);
@@ -408,7 +462,7 @@ export class AudioManager {
       filter.Q.value = 0.5;
 
       src.buffer = buf;
-      gain.gain.setValueAtTime(gainVal, startTime);
+      gain.gain.setValueAtTime(Math.max(0.0001, gainVal * (this._scale ?? 1)), startTime);
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
       src.connect(filter);
