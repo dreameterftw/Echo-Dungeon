@@ -4,6 +4,7 @@
 // ============================================================
 import { Enemy, ENEMY_STATE } from './Enemy.js';
 import { CONFIG } from '../config.js';
+import { spriteStrip, drawFrame, LISTENER_FRAMES, LISTENER_PAL, LISTENER_PAL_HUNT } from './sprites.js';
 
 export class Listener extends Enemy {
   constructor(x, y) {
@@ -122,38 +123,23 @@ export class Listener extends Enemy {
   }
 
   _drawBody(ctx, x, y) {
-    const t     = this._animTime / 1000;
-    const pulse = 0.5 + 0.5 * Math.sin(t * 3);
-
+    const hunting = this.state === ENEMY_STATE.HUNTING;
+    const strip = hunting
+      ? spriteStrip('listener-hunt', LISTENER_FRAMES, LISTENER_PAL_HUNT)
+      : spriteStrip('listener', LISTENER_FRAMES, LISTENER_PAL);
+    // Ears flare when it hears something
+    const listening = this.state === ENEMY_STATE.INVESTIGATING || hunting;
+    const f = listening ? (Math.floor(this._animTime / 120) % 2) : (Math.floor(this._animTime / 600) % 2);
     this._drawShadow(ctx, x, y);
-
-    // "Ear" appendages (listening tendrils)
-    ctx.strokeStyle = `rgba(54,217,245,${0.3 + pulse * 0.3})`;
-    ctx.lineWidth   = 1;
-    for (let i = 0; i < 4; i++) {
-      const angle = (i / 4) * Math.PI * 2 + t * 0.5;
-      const len   = 6 + pulse * 3;
+    drawFrame(ctx, strip, f, x, y, { footOffset: 6 });
+    // Faint sound-sensing ripples
+    if (listening) {
+      const r = 8 + (this._animTime % 700) / 70;
+      ctx.strokeStyle = `rgba(${hunting ? '227,75,85' : '54,217,245'},${(0.5 - r / 30).toFixed(2)})`;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
+      ctx.arc(x, y - 2, r, Math.PI * 1.1, Math.PI * 1.9);
       ctx.stroke();
     }
-
-    // Body
-    ctx.fillStyle = this.state === ENEMY_STATE.HUNTING ? '#E34B55' : '#2A5A6A';
-    ctx.beginPath();
-    ctx.arc(x, y, 5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Head detail
-    ctx.fillStyle = '#1E404D';
-    ctx.beginPath();
-    ctx.arc(x, y, 3, 0, Math.PI * 2);
-    ctx.fill();
-
-    // "Ears" / sound detectors
-    ctx.fillStyle = `rgba(54,217,245,${0.6 + pulse * 0.3})`;
-    ctx.fillRect(x - 7, y - 2, 2, 4);
-    ctx.fillRect(x + 5, y - 2, 2, 4);
   }
 }

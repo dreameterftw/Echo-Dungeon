@@ -21,6 +21,9 @@ import { Listener }                 from './entities/Listener.js';
 import { Stalker }                  from './entities/Stalker.js';
 import { Screamer }                 from './entities/Screamer.js';
 import { Boss }                     from './entities/Boss.js';
+import { Mimic }                    from './entities/Mimic.js';
+import { Skitterling }              from './entities/Skitterling.js';
+import { Warden }                   from './entities/Warden.js';
 import { Stone }                    from './entities/Stone.js';
 import { ENEMY_STATE }              from './entities/Enemy.js';
 import { SonarSystem, PULSE_PALETTES } from './systems/SonarSystem.js';
@@ -229,7 +232,7 @@ export class Game {
     this.player = new Player(start.x, start.y, this.selectedClass);
     if (this._carry) {
       this.player.health = Math.min(this.player.maxHealth, this._carry.health);
-      this.player.stonesRemaining = Math.max(this._carry.stones, this.player.maxStones);
+      this.player.stonesRemaining = this._carry.stones + 1;   // one stone found on the stairs
     }
     this._floorSnapshot = { health: this.player.health, stones: this.player.stonesRemaining };
     this._lastHealth = this.player.health;
@@ -254,6 +257,7 @@ export class Game {
       ? new ShiftingWalls(dungeon, { segments: 7, interval: this._runOpts?.demo ? 6000 : 9000 }) : null;
     this.deadZones = features.deadZones ? this._makeDeadZones(features.deadZones) : [];
     this._setupDeadZones();
+    this._wallsFrozenMs = 0;
     this._misleadTimer = 12000 + Math.random() * 8000;
     this._heartbeatTimer = 0;
     this._pulsesThisFloor = 0;
@@ -274,6 +278,9 @@ export class Game {
     switch (type) {
       case 'stalker':  return new Stalker(x, y);
       case 'screamer': return new Screamer(x, y);
+      case 'mimic':    return new Mimic(x, y);
+      case 'skitter':  return new Skitterling(x, y);
+      case 'warden':   return new Warden(x, y);
       default:         return new Listener(x, y);
     }
   }
@@ -383,6 +390,7 @@ export class Game {
 
   _updatePlaying(dt) {
     const input = this.input, p = this.player;
+    this._lastDt = dt;
     if (input.wasPressed('pause')) { this.pause(); return; }
 
     this.timeMs += dt;
@@ -395,11 +403,16 @@ export class Game {
     p.update(dt, input, this.collision, this.noiseSystem, this.audio);
     if (input.wasPressed('pulseWhisper')) p.emitPulse('whisper', this.sonarSystem, this.timeMs);
     if (input.wasPressed('pulseNormal'))  p.emitPulse('normal',  this.sonarSystem, this.timeMs);
-    if (input.wasPressed('pulseScream'))  p.emitPulse('scream',  this.sonarSystem, this.timeMs);
+    if (input.wasPressed('pulseScream')) {
+      if (p.emitPulse('scream', this.sonarSystem, this.timeMs) === 'hoarse') {
+        this.ui.hud.toast('Your voice is gone. No screams left this floor.', 1600);
+      }
+    }
     if (input.wasPressed('throwStone'))   this._throwStone();
     if (input.wasPressed('ability')) {
       const label = p.useAbility(this.noiseSystem, this.sonarSystem, this.timeMs, this._aimPoint());
-      if (label) this.ui.hud.toast(label, 1000);
+      if (label === 'empty') this.ui.hud.toast(`${p.classData.abilityName}: no charges left this floor`, 1600);
+      else if (label) this.ui.hud.toast(`${label} · ${p.abilityCharges} left`, 1200);
     }
     if (input.wasPressed('interact')) this._interact();
 
@@ -418,8 +431,17 @@ export class Game {
     this._updateNotes();
 
     if (this.shifting) {
-      const changed = this.shifting.update(dt, p, this.enemies);
-      if (changed) this._onWallsShift(changed);
+      if (this._wallsFrozenMs > 0) {
+        this._wallsFrozenMs -= dt;
+        if (this._wallsFrozenMs <= 0) {
+          this.tileMap.leverActive = false;
+          this.ui.hud.toast('The walls begin to move again.', 1800);
+          this.audio.playRumble();
+        }
+      } else {
+        const changed = this.shifting.update(dt, p, this.enemies);
+        if (changed) this._onWallsShift(changed);
+      }
     }
     if (this._features.misleadingEchoes) this._updateMisleadingEchoes(dt);
 
@@ -491,13 +513,14 @@ export class Game {
       if (d < lanternR && e !== this.boss) e.revealedUntil = Math.max(e.revealedUntil, this.timeMs + 250);
 
       if (e.state !== prev) this._onEnemyStateChange(e, prev, d);
+      this._enemyVoice(e, d, dt);
 
       if (e !== this.boss && e.isThreat) {
         const w = e.state === ENEMY_STATE.HUNTING || e.state === ENEMY_STATE.ALERT ? 1 : 0.5;
         danger = Math.max(danger, w * Math.max(0, 1 - d / 170));
         nearestThreat = Math.min(nearestThreat, d);
       }
-      if (e.isRevealed && !this._seenEnemyTypes.has(e.type) && e !== this.boss) {
+      if (e.isRevealed && !e.disguised && !this._seenEnemyTypes.has(e.type) && e !== this.boss) {
         this._seenEnemyTypes.add(e.type);
         this._onFirstSeen(e);
       }
@@ -516,6 +539,23 @@ export class Game {
     }
   }
 
+  /** Positional creature sounds: louder and more frequent as they close in */
+  _enemyVoice(e, d, dt) {
+    const agitated = e.isThreat;
+    e._voiceT = (e._voiceT ?? Math.random() * 1500) - dt;
+    if (e._voiceT > 0) return;
+    if (e.disguised) return;                                                // mimics make no sound until they bite
+    const base = { listener: 2200, stalker: 750, screamer: 2600, boss: 3200, skitter: 1300, warden: 1500, mimic: 500 }[e.type] || 2000;
+    e._voiceT = base * (agitated ? 0.45 : 1) * (0.8 + Math.random() * 0.4);
+    if (e.type === 'stalker' && e.state === ENEMY_STATE.IDLE) return;     // standing still = silent
+    if (e === this.boss && (e._bossState === 'dormant' || e.isDefeated)) return;
+    const range = e === this.boss ? 320 : 240;
+    if (d > range) return;
+    let vol = Math.pow(1 - d / range, 2);
+    if (this._zoneAt(e.x, e.y) || this._zoneAt(this.player.x, this.player.y)) vol *= 0.15;  // dead zones swallow sound
+    this.audio.playEnemyVoice(e.type, vol, (e.x - this.player.x) / 160, agitated);
+  }
+
   _onEnemyStateChange(e, prev, dist) {
     const S = ENEMY_STATE;
     if ((e.state === S.INVESTIGATING) && (prev === S.IDLE || prev === S.WANDER || prev === S.RETURNING)) {
@@ -525,7 +565,7 @@ export class Game {
     if (e.state === S.HUNTING && prev !== S.HUNTING) {
       if (e._engageDamage === undefined) e._engageDamage = this.player.damageTaken;
       this.camera.shake(2, 200);
-      if (e.type !== 'stalker') this.audio.playEnemyAlert(e.type);   // stalker plays its own
+      if (e.type === 'listener' || e.type === 'screamer' || e.type === 'skitter') this.audio.playEnemyAlert(e.type);
       e.revealedUntil = Math.max(e.revealedUntil, this.timeMs + 1200);
     }
     if (e.state === S.ALERT && e.type === 'screamer') {
@@ -548,6 +588,9 @@ export class Game {
       listener: 'Listener — blind, hunts sound.',
       stalker:  'Stalker — it SEES. Stay out of its cone.',
       screamer: 'Screamer — if it notices you, it alerts everything.',
+      mimic:    'MIMIC! Not every chest is a chest.',
+      skitter:  'Skitterlings — they hear your footsteps. They lose interest fast.',
+      warden:   'Warden — stay out of its horn pulse, or break line of sight.',
     };
     if (this._features.tutorial && e.type === 'listener') {
       this.hint(STORY.tutorial.enemy, 5000);
@@ -576,8 +619,18 @@ export class Game {
       if (b.health === 1) this.story.queueMessage({ text: STORY.boss.phase3, type: 'transmission', timer: 3500 });
       if (b.health <= 0) this.story.queueMessage({ text: STORY.boss.defeat, type: 'transmission', timer: 4000 });
     }
-    // Touching it hurts
     const awake = b._bossState !== 'dormant' && b._bossState !== 'defeated';
+
+    // Phase 2+: it edits your memory — remembered tiles near you become lies
+    if (awake && b.phase >= 2) {
+      this._falseMemT = (this._falseMemT ?? 4000) - this._lastDt;
+      if (this._falseMemT <= 0) {
+        this._falseMemT = 6500;
+        this._corruptMemory(p, 7 + b.phase * 3);
+      }
+    }
+
+    // Touching it hurts
     if (awake && Math.hypot(b.x - p.x, b.y - p.y) < 16 && b.canDamage()) {
       p.takeDamage(1);
       b.applyDamageCd(1200);
@@ -588,8 +641,40 @@ export class Game {
     }
   }
 
+  /** Rewrite remembered (not currently visible) tiles near the player */
+  _corruptMemory(p, count) {
+    const tm = this.tileMap, d = this._dungeon;
+    const ptx = Math.floor(p.x / TS), pty = Math.floor(p.y / TS);
+    let changed = 0;
+    for (let i = 0; i < count * 4 && changed < count; i++) {
+      const tx = ptx + Math.floor(Math.random() * 15) - 7;
+      const ty = pty + Math.floor(Math.random() * 11) - 5;
+      if (tx <= 0 || ty <= 0 || tx >= d.mapW - 1 || ty >= d.mapH - 1) continue;
+      const idx = ty * tm.w + tx;
+      if (!tm.isKnown(tx, ty) || this.fog.lightLevel(idx) > 0.02) continue;
+      const real = d.getTile(tx, ty);
+      if (real !== TILE.WALL && real !== TILE.FLOOR) continue;
+      tm.mem[idx] = real === TILE.WALL ? TILE.FLOOR : TILE.WALL;
+      changed++;
+    }
+    if (changed && !this._hint.flags.falseMem) {
+      this._hint.flags.falseMem = true;
+      this.story.showWallMessage('Your memory of this room is wrong. Something is editing it.');
+    }
+  }
+
   _onPlayerPulse(pulse) {
     this._pulsesThisFloor++;
+    // The Resonance learns repeated sounds and imitates them faster
+    const b = this.boss;
+    if (b && b._bossState !== 'dormant' && !b.isDefeated) {
+      this._pulseStreak = pulse.strength === this._lastStrength ? (this._pulseStreak || 1) + 1 : 1;
+      this._lastStrength = pulse.strength;
+      if (this._pulseStreak === 3) {
+        b._imitateInterval = Math.max(800, b._imitateInterval * 0.7);
+        this.ui.hud.toast('It is learning your rhythm. Vary your pulses.', 2200);
+      }
+    }
     this._hint.flags.pulsed = true;
     if (pulse.strength === 'scream') this.score.addScream();
     if (this.boss) this.boss.onPlayerPulse(pulse.x, pulse.y, pulse.strength, this.timeMs);
@@ -711,6 +796,14 @@ export class Game {
         this._floorComplete();
         break;
 
+      case TILE.CHEST:
+        this._openChest(it.tx, it.ty);
+        break;
+
+      case TILE.SWITCH:
+        this._pullLever(wx, wy);
+        break;
+
       case TILE.CRYSTAL: {
         const c = this.crystals.find(c => c.tx === it.tx && c.ty === it.ty);
         if (!c) return;
@@ -722,6 +815,39 @@ export class Game {
         break;
       }
     }
+  }
+
+  _openChest(tx, ty) {
+    const p = this.player;
+    const wx = tx * TS + TS / 2, wy = ty * TS + TS / 2;
+    this._dungeon.setTile(tx, ty, TILE.FLOOR);
+    this.audio.playChest();
+    this.noiseSystem.emitNoise(wx, wy, 0.3, 'chest');
+    this.particles.emitPickup(wx, wy);
+    const c = this._comedy || {};
+    if (!c.duckChest && Math.random() < 0.06) {
+      c.duckChest = true;
+      p.stonesRemaining += 1;
+      this.story.triggerComedyEvent('duck');
+      this.ui.hud.toast('A rubber duck. Why is there a rubber duck. (+1 stone)', 2600);
+    } else if (p.health < p.maxHealth && Math.random() < 0.55) {
+      p.heal(1);
+      this.ui.hud.toast('A vial of something warm. +1 health', 2000);
+    } else {
+      const n = p.selectedClass === 'trickster' ? 2 : 1;
+      p.stonesRemaining += n;
+      this.ui.hud.toast(`A few stones. +${n}`, 1800);
+    }
+  }
+
+  _pullLever(wx, wy) {
+    this.audio.playLever();
+    this.noiseSystem.emitNoise(wx, wy, 0.5, 'lever');
+    this.camera.shake(2, 250);
+    if (!this.shifting) { this.ui.hud.toast('Something clicks, far away.', 1500); return; }
+    this._wallsFrozenMs = 25000;
+    this.tileMap.leverActive = true;
+    this.ui.hud.toast('The walls grind to a halt. (25s)', 2000);
   }
 
   _strikeBossCrystal(c) {
@@ -757,6 +883,10 @@ export class Game {
       case TILE.DOOR:    this.promptText = this.player.hasKey ? `[${k}] Unlock the door` : 'Locked — needs a key'; break;
       case TILE.EXIT:    this.promptText = this.boss ? '' : `[${k}] Descend`; break;
       case TILE.CRYSTAL: this.promptText = `[${k}] Strike the crystal`; break;
+      case TILE.CHEST:   this.promptText = `[${k}] Open the chest (creaks)`; break;
+      case TILE.SWITCH:  this.promptText = this.shifting
+        ? (this._wallsFrozenMs > 0 ? `Walls frozen · ${Math.ceil(this._wallsFrozenMs / 1000)}s` : `[${k}] Pull the lever (freezes walls, loud)`)
+        : `[${k}] Pull the lever`; break;
       default:           this.promptText = '';
     }
     if (this._features.tutorial && it.tile === TILE.DOOR && !this.player.hasKey && !this._hint.flags.door) {
@@ -787,7 +917,8 @@ export class Game {
     this.score.floorCleared(this.currentFloor, noise);
     this.score.addNoise(noise);
     this.audio.playFloorClear();
-    this._carry = { health: Math.min(this.player.maxHealth, this.player.health + 1), stones: this.player.stonesRemaining };
+    // No free healing between floors — only chests restore health
+    this._carry = { health: this.player.health, stones: this.player.stonesRemaining };
     if (this.floors.nextFloor()) this._showFloorCard();
     else this._victory(true);
   }
@@ -968,8 +1099,10 @@ export class Game {
     cam.begin(ctx);
     this.tileMap.render(ctx, cam, this.fog);
     this._renderDeadZones(ctx);
+    this._renderCrystalStates(ctx);
     this._renderNotes(ctx);
     for (const s of this.stones) s.render(ctx);
+    for (const e of this.enemies) e.renderAlways?.(ctx);
     for (const e of this.enemies) e.render(ctx, this.timeMs);
     if (this.boss) this.boss.render(ctx, this.timeMs);
     if (!this.state.is(GAME_STATE.GAME_OVER)) this.player.render(ctx);
@@ -996,6 +1129,25 @@ export class Game {
     m.fog.render(ctx, W, H);
     ctx.fillStyle = 'rgba(9,11,18,0.35)';
     ctx.fillRect(0, 0, W, H);
+  }
+
+  /** Boss floor: show which crystals still need striking */
+  _renderCrystalStates(ctx) {
+    if (!this.boss || this.boss._bossState === 'defeated') return;
+    const t = this.timeMs;
+    for (const c of this.crystals) {
+      if (!this.tileMap.isKnown(c.tx, c.ty)) continue;
+      if (c.used) {
+        ctx.strokeStyle = 'rgba(122,143,166,0.5)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(c.x, c.y, 9, 0, Math.PI * 2); ctx.stroke();
+      } else {
+        const r = 9 + (t % 1200) / 1200 * 8;
+        ctx.strokeStyle = `rgba(200,170,255,${(0.8 - (r - 9) / 10).toFixed(2)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(c.x, c.y, r, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
   }
 
   _renderNotes(ctx) {
@@ -1048,7 +1200,7 @@ export class Game {
     const cam = this.camera, m = 10;
     const list = this.boss && this.boss._alpha > 0.5 ? [...this.enemies, this.boss] : this.enemies;
     for (const e of list) {
-      if (!e.alive || !e.isRevealed) continue;
+      if (!e.alive || !e.isRevealed || e.disguised) continue;
       const sx = e.x - cam.x, sy = e.y - cam.y;
       if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) continue;
       const cx = W / 2, cy = H / 2;

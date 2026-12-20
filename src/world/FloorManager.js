@@ -24,6 +24,8 @@ export class FloorManager {
       enemies:  data.enemies,
       crystals: data.crystals,
       notes:    data.notes ?? 2,
+      chests:   data.chests ?? 1,
+      switches: data.switches ?? 0,
     }).generate();
     const tileMap = new TileMap(gen, data.palette);
     return { dungeon: gen, tileMap };

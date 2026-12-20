@@ -8,10 +8,11 @@ const CLASS_DATA = {
   sneak: {
     name: 'Sneak',
     moveNoiseMult: 0.4,
-    stones: 4,
+    stones: 3,
     ability: 'silentPulse',
     abilityName: 'Silent Pulse',
-    abilityCd: 2500,
+    abilityCd: 4000,
+    abilityCharges: 3,
     pulseRadiusMult: 0.9,
     description: 'Footsteps are nearly silent. Ability: a pulse that makes no noise at all.',
     tag: 'Stealth',
@@ -21,10 +22,11 @@ const CLASS_DATA = {
   scout: {
     name: 'Scout',
     moveNoiseMult: 1.0,
-    stones: 3,
+    stones: 2,
     ability: 'widePulse',
     abilityName: 'Deep Sonar',
-    abilityCd: 10000,
+    abilityCd: 12000,
+    abilityCharges: 2,
     pulseRadiusMult: 1.3,
     description: 'All pulses reach 30% further. Ability: a huge reveal at normal-pulse noise.',
     tag: 'Exploration',
@@ -34,12 +36,13 @@ const CLASS_DATA = {
   trickster: {
     name: 'Trickster',
     moveNoiseMult: 0.9,
-    stones: 8,
+    stones: 5,
     ability: 'decoyEcho',
     abilityName: 'Decoy Echo',
-    abilityCd: 6000,
+    abilityCd: 8000,
+    abilityCharges: 3,
     pulseRadiusMult: 1.0,
-    description: 'Starts with 8 stones. Ability: throw your voice — a decoy sound where you aim.',
+    description: 'Starts with 5 stones. Ability: throw your voice — a decoy sound where you aim.',
     tag: 'Manipulation',
     color: '#A585E0',
     dark:  '#5E4691',
@@ -147,6 +150,8 @@ export class Player {
     this.damageTaken = 0;
 
     this.stonesRemaining = this.classData.stones;
+    this.abilityCharges  = this.classData.abilityCharges;   // per floor
+    this.screamCharges   = CONFIG.SCREAM_CHARGES;            // per floor
     this.maxStones       = this.classData.stones;
     this.noiseLevel      = 0;   // mirrored from NoiseSystem for HUD/contract
 
@@ -225,9 +230,12 @@ export class Player {
   /** Emit a sonar pulse of the given strength, applying class modifiers */
   emitPulse(strength, sonarSystem, timeMs) {
     if (!this.alive) return false;
-    return sonarSystem.emitPulse(this.x, this.y, strength, timeMs, {
+    if (strength === 'scream' && this.screamCharges <= 0) return 'hoarse';
+    const p = sonarSystem.emitPulse(this.x, this.y, strength, timeMs, {
       radiusMult: this.classData.pulseRadiusMult,
     });
+    if (p && strength === 'scream') this.screamCharges--;
+    return p;
   }
 
   takeDamage(amount = 1) {
@@ -267,8 +275,11 @@ export class Player {
    * Returns a short label for feedback, or false if on cooldown.
    */
   useAbility(noiseSystem, sonarSystem, timeMs, aim) {
-    if (this._abilityCd > 0 || !this.alive) return false;
+    if (!this.alive) return false;
+    if (this.abilityCharges <= 0) return 'empty';
+    if (this._abilityCd > 0) return false;
     this._abilityCd = this.classData.abilityCd;
+    this.abilityCharges--;
 
     switch (this.selectedClass) {
       case 'sneak':
@@ -295,6 +306,7 @@ export class Player {
   }
 
   get abilityCooldownFraction() {
+    if (this.abilityCharges <= 0) return 1;
     return Math.max(0, Math.min(1, this._abilityCd / this.classData.abilityCd));
   }
 

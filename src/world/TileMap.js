@@ -158,12 +158,30 @@ export class TileMap {
     this.atlas    = buildAtlas(this.palette);
     this.sonarRGB = '54,217,245';
     this._animTime = 0;
+    this.leverActive = false;
+    this.props = this._scatterProps();
     this._getReal = (x, y) => this.dungeon.getTile(x, y);
     this._getMem  = (x, y) => this._memTile(x, y);
   }
 
   update(dt) {
     this._animTime += dt;
+  }
+
+  /** Decorative props on room floors: bones, rubble, shards, lost gear */
+  _scatterProps() {
+    const props = new Map();
+    const d = this.dungeon;
+    for (const r of d.rooms || []) {
+      for (let ty = r.y + 1; ty < r.y + r.h - 1; ty++) {
+        for (let tx = r.x + 1; tx < r.x + r.w - 1; tx++) {
+          if (d.tiles[ty][tx] !== TILE.FLOOR) continue;
+          const hsh = hash2(tx * 7 + (d.seed & 255), ty * 13);
+          if ((hsh % 100) < 6) props.set(ty * this.w + tx, (hsh >>> 8) % 7);
+        }
+      }
+    }
+    return props;
   }
 
   /** Record the current real tile as the remembered state */
@@ -288,11 +306,70 @@ export class TileMap {
       ctx.fillRect(px, py, TS, 3);
     }
 
+    if (tile === TILE.FLOOR) {
+      const prop = this.props.get(ty * this.w + tx);
+      if (prop !== undefined) this._renderProp(ctx, prop, px, py);
+    }
+
     switch (tile) {
+      case TILE.CHEST:   this._renderChest(ctx, px, py); break;
+      case TILE.SWITCH:  this._renderLever(ctx, px, py); break;
       case TILE.EXIT:    this._renderExit(ctx, px, py); break;
       case TILE.KEY:     this._renderKey(ctx, px + TS / 2, py + TS / 2); break;
       case TILE.CRYSTAL: this._renderCrystal(ctx, px + TS / 2, py + TS / 2); break;
     }
+  }
+
+  _renderProp(ctx, type, px, py) {
+    const f = (c, x, y, w = 1, h = 1) => { ctx.fillStyle = c; ctx.fillRect(px + x, py + y, w, h); };
+    switch (type) {
+      case 0: // bones
+        f('#8C8676', 4, 9, 7, 1); f('#8C8676', 3, 8, 1, 3); f('#8C8676', 11, 8, 1, 3);
+        f('#6E695C', 7, 5, 1, 4); break;
+      case 1: // rubble
+        f('#2B3440', 3, 10, 3, 2); f('#36414F', 4, 9, 2, 1); f('#2B3440', 9, 6, 2, 2);
+        f('#232A33', 11, 11, 2, 1); break;
+      case 2: // broken crystal shards
+        f('#5B3F92', 5, 9, 2, 3); f('#8A68C7', 6, 8, 1, 2); f('#5B3F92', 10, 10, 3, 1);
+        f('#B9A2EE', 11, 9, 1, 1); break;
+      case 3: // skull
+        f('#9E978A', 6, 7, 4, 3); f('#9E978A', 7, 10, 2, 1); f('#1A1A1A', 6, 8, 1, 1); f('#1A1A1A', 9, 8, 1, 1); break;
+      case 4: // abandoned pack
+        f('#4A3A22', 5, 7, 6, 5); f('#5E4A2C', 5, 7, 6, 1); f('#2E2414', 7, 9, 2, 1); f('#8A8F99', 10, 8, 1, 1); break;
+      case 5: { // candle stub (flickers)
+        f('#C9C2A8', 7, 9, 2, 3);
+        const fl = (Math.floor(this._animTime / 120 + px) % 3);
+        f(fl ? '#F5C842' : '#FF8A3D', 7, 7 + (fl === 2 ? 1 : 0), 2, 2 - (fl === 2 ? 1 : 0));
+        f('rgba(255,190,90,0.12)', 4, 4, 8, 8); break;
+      }
+      case 6: // dead radio
+        f('#20262E', 4, 8, 8, 4); f('#3A4450', 5, 9, 3, 2); f('#8A8F99', 9, 9, 2, 1); f('#5A6470', 10, 5, 1, 3); break;
+    }
+  }
+
+  _renderLever(ctx, px, py) {
+    const on = this.leverActive;
+    ctx.fillStyle = '#2A2F38'; ctx.fillRect(px + 4, py + 10, 8, 3);
+    ctx.fillStyle = '#4A525E'; ctx.fillRect(px + 4, py + 10, 8, 1);
+    ctx.fillStyle = '#8A8F99';
+    if (on) { ctx.fillRect(px + 9, py + 5, 1, 5); ctx.fillRect(px + 10, py + 4, 1, 1); }
+    else    { ctx.fillRect(px + 6, py + 5, 1, 5); ctx.fillRect(px + 5, py + 4, 1, 1); }
+    ctx.fillStyle = on ? '#36D9F5' : '#E34B55';
+    ctx.fillRect(px + (on ? 10 : 5), py + 3, 2, 2);
+    ctx.fillStyle = on ? 'rgba(54,217,245,0.15)' : 'rgba(227,75,85,0.12)';
+    ctx.fillRect(px + 2, py + 1, 12, 13);
+  }
+
+  _renderChest(ctx, px, py) {
+    const g = 0.12 + 0.08 * Math.sin(this._animTime / 300);
+    ctx.fillStyle = `rgba(245,200,66,${g.toFixed(2)})`; ctx.fillRect(px, py + 2, TS, TS - 2);
+    ctx.fillStyle = '#05070B'; ctx.fillRect(px + 2, py + 13, 12, 1);
+    ctx.fillStyle = '#4A2F14'; ctx.fillRect(px + 2, py + 6, 12, 7);
+    ctx.fillStyle = '#6E4823'; ctx.fillRect(px + 2, py + 4, 12, 4);
+    ctx.fillStyle = '#8B6530'; ctx.fillRect(px + 3, py + 4, 10, 1);
+    ctx.fillStyle = '#2B1A0A'; ctx.fillRect(px + 2, py + 8, 12, 1);
+    ctx.fillStyle = '#8A8F99'; ctx.fillRect(px + 2, py + 4, 1, 9); ctx.fillRect(px + 13, py + 4, 1, 9);
+    ctx.fillStyle = '#F5C842'; ctx.fillRect(px + 7, py + 7, 2, 3);
   }
 
   _renderExit(ctx, px, py) {

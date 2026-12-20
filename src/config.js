@@ -24,17 +24,21 @@ export const CONFIG = {
     NORMAL:  { radius: 150, speed: 150, life: 1.6, noise: 0.60, color: 'rgba(138,104,199,' },
     SCREAM:  { radius: 260, speed: 200, life: 2.0, noise: 1.00, color: 'rgba(227,75,85,' },
   },
-  PULSE_COOLDOWNS: { whisper: 400, normal: 700, scream: 1800 },
+  PULSE_COOLDOWNS: { whisper: 500, normal: 1000, scream: 3000 },
+  SCREAM_CHARGES: 3,          // screams per floor
 
   // Noise / alert
   NOISE_DECAY:    0.0006,  // noise meter decay per ms
   NOISE_RANGE:    260,     // px a noise of intensity 1.0 carries for a listener
-  ENEMY_HEAR_DIST: { listener: 200, stalker: 130, screamer: 90 },
+  ENEMY_HEAR_DIST: { listener: 200, stalker: 130, screamer: 90, skitter: 180, warden: 150 },
 
   // Enemies
   LISTENER_SPEED:  45,
   STALKER_SPEED:   55,
   SCREAMER_SPEED:  38,
+  MIMIC_SPEED:    100,
+  SKITTER_SPEED:   78,
+  WARDEN_SPEED:    30,
 
   // Stones
   STONE_SPEED:     200,
