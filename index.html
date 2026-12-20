@@ -6,6 +6,9 @@
   <meta name="theme-color" content="#090B12" />
   <meta name="description" content="Echo Dungeon — Sound is your only vision. But the dungeon is listening." />
   <title>ECHO DUNGEON</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -22,11 +25,11 @@
       </div>
       <div id="actionButtons">
         <button id="btnPulseWhisper" class="actionBtn pulse-whisper" aria-label="Whisper Pulse">
-          <span class="btn-label">W</span>
+          <span class="btn-label">·</span>
           <span class="btn-sub">Whisper</span>
         </button>
         <button id="btnPulseNormal" class="actionBtn pulse-normal" aria-label="Normal Pulse">
-          <span class="btn-label">S</span>
+          <span class="btn-label">◎</span>
           <span class="btn-sub">Sonar</span>
         </button>
         <button id="btnPulseScream" class="actionBtn pulse-scream" aria-label="Scream Pulse">
@@ -34,12 +37,16 @@
           <span class="btn-sub">Scream</span>
         </button>
         <button id="btnThrowStone" class="actionBtn stone-btn" aria-label="Throw Stone">
-          <span class="btn-label">🪨</span>
+          <span class="btn-label">●</span>
           <span class="btn-sub">Stone</span>
         </button>
         <button id="btnInteract" class="actionBtn interact-btn" aria-label="Interact">
           <span class="btn-label">E</span>
           <span class="btn-sub">Use</span>
+        </button>
+        <button id="btnAbility" class="actionBtn ability-btn" aria-label="Class ability">
+          <span class="btn-label">✦</span>
+          <span class="btn-sub">Ability</span>
         </button>
         <button id="btnPause" class="actionBtn pause-btn" aria-label="Pause">
           <span class="btn-label">⏸</span>
@@ -50,6 +57,7 @@
     <!-- Loading screen -->
     <div id="loadingScreen">
       <div class="loading-content">
+        <noscript>Echo Dungeon needs JavaScript enabled.</noscript>
         <div class="loading-title">ECHO DUNGEON</div>
         <div class="loading-bar-wrap"><div id="loadingBar"></div></div>
         <div class="loading-tip">Sound is your only vision.</div>

@@ -1,34 +1,39 @@
 // ============================================================
 // ECHO DUNGEON — ScoreSystem
-// Tracks score, runs, achievements, leaderboard (LocalStorage)
+// Score, run history, achievements, LOCAL leaderboard, settings.
+// Everything is stored in this browser's LocalStorage only.
 // ============================================================
-import { CONFIG } from '../config.js';
+import { CONFIG }       from '../config.js';
+import { ACHIEVEMENTS } from '../data/achievements.js';
 
-const STORAGE_KEY   = 'echoDungeon_scores';
-const SETTINGS_KEY  = 'echoDungeon_settings';
+const STORAGE_KEY = 'echoDungeon_scores';
 
 export class ScoreSystem {
   constructor() {
     this._runs         = [];
     this._achievements = new Set();
+    this._daily        = {};    // dateKey -> best run summary
     this._currentRun   = this._blankRun();
     this._settings     = this._defaultSettings();
-
     this.load();
   }
 
   _blankRun() {
     return {
-      startTime:      Date.now(),
-      endTime:        0,
       floors:         0,
       totalNoise:     0,
       enemiesAvoided: 0,
       collectibles:   0,
-      deaths:         0,
+      screams:        0,
+      damageTaken:    0,
+      quietestFloor:  null,
       score:          0,
       selectedClass:  'scout',
       won:            false,
+      daily:          null,
+      seed:           0,
+      seconds:        0,
+      date:           0,
     };
   }
 
@@ -37,25 +42,30 @@ export class ScoreSystem {
       shakeEnabled:   true,
       reducedEffects: false,
       pulseColorMode: 'default',
+      showFps:        false,
     };
   }
 
   // ── Current run ──────────────────────────────────────────
 
-  startRun(selectedClass) {
+  startRun(selectedClass, { seed = 0, daily = null } = {}) {
     this._currentRun = this._blankRun();
     this._currentRun.selectedClass = selectedClass;
-    this._currentRun.startTime     = Date.now();
+    this._currentRun.seed  = seed;
+    this._currentRun.daily = daily;
   }
 
-  floorCleared(floorNumber) {
-    this._currentRun.floors = floorNumber;
-    this._currentRun.score += CONFIG.SCORE.FLOOR_CLEAR;
+  /** Called when a floor is cleared with that floor's noise */
+  floorCleared(floorNumber, floorNoise = 0) {
+    const r = this._currentRun;
+    r.floors = Math.max(r.floors, floorNumber);
+    r.score += CONFIG.SCORE.FLOOR_CLEAR;
+    if (r.quietestFloor === null || floorNoise < r.quietestFloor) r.quietestFloor = floorNoise;
   }
 
-  addNoise(amount) {
-    this._currentRun.totalNoise += amount;
-  }
+  addNoise(amount)    { this._currentRun.totalNoise += amount; }
+  addScream()         { this._currentRun.screams++; }
+  addDamage(n = 1)    { this._currentRun.damageTaken += n; }
 
   enemyAvoided() {
     this._currentRun.enemiesAvoided++;
@@ -67,64 +77,65 @@ export class ScoreSystem {
     this._currentRun.score += CONFIG.SCORE.COLLECTIBLE;
   }
 
-  playerDied() {
-    this._currentRun.deaths++;
-  }
+  /**
+   * Finish the run.
+   * @param {boolean} won
+   * @param {number} seconds game time (excludes pauses)
+   * @returns summary incl. timeBonus, noisePenalty, newAchievements
+   */
+  endRun(won, seconds) {
+    const r = this._currentRun;
+    r.won = won;
+    r.seconds = Math.round(seconds);
+    r.date = Date.now();
 
-  endRun(won) {
-    this._currentRun.endTime = Date.now();
-    this._currentRun.won     = won;
+    const timeBonus    = won ? Math.floor(CONFIG.SCORE.TIME_BONUS * Math.min(2, 900 / Math.max(seconds, 1))) : 0;
+    const noisePenalty = Math.floor(r.totalNoise * CONFIG.SCORE.NOISE_PENALTY);
+    r.score = Math.max(0, r.score + timeBonus - noisePenalty);
 
-    // Time bonus
-    const seconds = (this._currentRun.endTime - this._currentRun.startTime) / 1000;
-    const timeBonus = won ? Math.floor(CONFIG.SCORE.TIME_BONUS / Math.max(seconds, 1)) : 0;
+    const before = this.getBestScore();
+    this._runs.push({ ...r });
+    const newAchievements = this._checkAchievements(r);
 
-    // Noise penalty
-    const noisePenalty = Math.floor(this._currentRun.totalNoise * CONFIG.SCORE.NOISE_PENALTY);
-
-    this._currentRun.score = Math.max(0, this._currentRun.score + timeBonus - noisePenalty);
-
-    this._runs.push({ ...this._currentRun });
-    this._checkAchievements();
+    if (r.daily) {
+      const prev = this._daily[r.daily];
+      if (!prev || r.score > prev.score) this._daily[r.daily] = { score: r.score, floors: r.floors, won: r.won };
+    }
     this.save();
 
-    return { ...this._currentRun, timeBonus, noisePenalty, totalSeconds: seconds };
+    return { ...r, timeBonus, noisePenalty, totalSeconds: seconds,
+      newAchievements, isBest: r.score > before };
   }
 
   get currentRun() { return this._currentRun; }
 
-  // ── Leaderboard ──────────────────────────────────────────
+  // ── Leaderboard (local only) ─────────────────────────────
 
   getLeaderboard() {
-    return [...this._runs]
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 10);
+    return [...this._runs].sort((a, b) => b.score - a.score).slice(0, 10);
   }
 
   getBestScore() {
     return this._runs.reduce((best, r) => Math.max(best, r.score), 0);
   }
 
+  getDailyResult(key) { return this._daily[key] || null; }
+
   // ── Achievements ─────────────────────────────────────────
 
-  _checkAchievements() {
-    const r = this._currentRun;
-
-    if (r.won) this._unlock('VICTORY', 'The Resonance Silenced', 'Complete the game.');
-    if (r.floors >= 1) this._unlock('FLOOR1', 'First Steps', 'Complete Floor 1.');
-    if (r.totalNoise < 1 && r.floors >= 1) this._unlock('SILENT', 'Dead Silent', 'Complete a floor with minimal noise.');
-    if (r.enemiesAvoided >= 10) this._unlock('GHOST', 'Ghost', 'Avoid 10 enemies in one run.');
-    if (r.collectibles >= 5) this._unlock('LORE', 'Lore Keeper', 'Collect 5 notes in one run.');
-  }
-
-  _unlock(id, name, desc) {
-    if (this._achievements.has(id)) return;
-    this._achievements.add(id);
-    console.log(`[Achievement] ${name}: ${desc}`);
+  _checkAchievements(run) {
+    const unlocked = [];
+    for (const a of ACHIEVEMENTS) {
+      if (this._achievements.has(a.id)) continue;
+      try {
+        if (a.check(run)) { this._achievements.add(a.id); unlocked.push(a); }
+      } catch { /* bad check never breaks the game */ }
+    }
+    return unlocked;
   }
 
   getAchievements() {
-    return [...this._achievements];
+    return ACHIEVEMENTS.map(a => ({ ...a, unlocked: this._achievements.has(a.id) }));
   }
 
   // ── Settings ─────────────────────────────────────────────
@@ -141,25 +152,29 @@ export class ScoreSystem {
   save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        runs:         this._runs.slice(-50),   // keep last 50 runs
+        runs:         this._runs.slice(-50),
         achievements: [...this._achievements],
         settings:     this._settings,
+        daily:        this._daily,
       }));
-    } catch {}
+    } catch { /* storage full / private mode */ }
   }
 
   load() {
     try {
       const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-      if (data.runs)         this._runs         = data.runs;
+      if (Array.isArray(data.runs)) this._runs = data.runs;
       if (data.achievements) this._achievements = new Set(data.achievements);
       if (data.settings)     Object.assign(this._settings, data.settings);
-    } catch {}
+      if (data.daily)        this._daily = data.daily;
+    } catch { /* corrupted storage -> defaults */ }
   }
 
   clearData() {
-    this._runs         = [];
+    this._runs = [];
     this._achievements = new Set();
-    localStorage.removeItem(STORAGE_KEY);
+    this._daily = {};
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    this.save();
   }
 }

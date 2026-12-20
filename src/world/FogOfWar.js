@@ -1,110 +1,111 @@
 // ============================================================
 // ECHO DUNGEON — FogOfWar
-// Tracks revealed tiles + renders darkness overlay
+// Per-tile light state: lantern (this frame) + sonar (timed)
+// Visible  = lantern or active sonar reveal
+// Remembered = seen before; rendered from the TileMap memory,
+//              which does NOT update when the dungeon changes.
+// Unknown  = never seen
 // ============================================================
 import { CONFIG } from '../config.js';
-import { VIS }    from './TileMap.js';
 
 const TS = CONFIG.TILE_SIZE;
 
 export class FogOfWar {
-  constructor(tileMap, camera) {
-    this.tileMap  = tileMap;
-    this.camera   = camera;
+  constructor(tileMap) {
+    this.tileMap = tileMap;
+    const n = tileMap.w * tileMap.h;
+    this.sonarUntil = new Float64Array(n);   // game-ms expiry of sonar reveal
+    this.sonarStart = new Float64Array(n);   // game-ms when revealed (for edge flash)
+    this.lantern    = new Float32Array(n);   // lantern intensity this frame (0..1)
+    this._lanternList = [];
+    this.now = 0;
 
-    // Currently lit tiles this frame (tile key -> expiry time)
-    this._litTiles    = new Map();   // "tx,ty" -> expiresAt ms (0 = permanent)
-    this._litTilesSet = new Set();   // used for rendering
+    /** Optional fn(tx, ty, originX, originY) => true if sonar can't reach this tile */
+    this.sonarBlocker = null;
   }
 
-  /** Mark a region around a world position as fully visible (from lantern) */
-  applyLantern(wx, wy, radius, timeMs) {
-    const cx = wx / TS;
-    const cy = wy / TS;
-    const r  = radius / TS;
+  beginFrame(now) {
+    this.now = now;
+    for (const i of this._lanternList) this.lantern[i] = 0;
+    this._lanternList.length = 0;
+  }
 
-    const x0 = Math.max(0, Math.floor(cx - r) - 1);
-    const y0 = Math.max(0, Math.floor(cy - r) - 1);
-    const x1 = Math.min(this.tileMap.w - 1, Math.ceil(cx + r) + 1);
-    const y1 = Math.min(this.tileMap.h - 1, Math.ceil(cy + r) + 1);
+  /** Mark tiles around the lantern as visible this frame */
+  applyLantern(wx, wy, radius) {
+    this._forDisc(wx, wy, radius, (i, tx, ty, d) => {
+      const v = Math.max(0.25, 1 - d / radius);
+      if (v > this.lantern[i]) {
+        if (this.lantern[i] === 0) this._lanternList.push(i);
+        this.lantern[i] = v;
+      }
+      this.tileMap.remember(tx, ty);
+    });
+  }
 
+  /** Reveal tiles within radius of a sonar pulse until expiresAt */
+  applySonar(wx, wy, radius, expiresAt) {
+    const blocker = this.sonarBlocker;
+    this._forDisc(wx, wy, radius, (i, tx, ty) => {
+      if (blocker && blocker(tx, ty, wx, wy)) return;
+      if (this.sonarUntil[i] < this.now) this.sonarStart[i] = this.now;
+      if (expiresAt > this.sonarUntil[i]) this.sonarUntil[i] = expiresAt;
+      this.tileMap.remember(tx, ty);
+    });
+  }
+
+  /** 0..1 sonar strength for tile index (fades out over the last second) */
+  sonarLevel(i) {
+    const rem = this.sonarUntil[i] - this.now;
+    if (rem <= 0) return 0;
+    return Math.min(1, rem / 1200);
+  }
+
+  /** Combined light level used by renderers */
+  lightLevel(i) {
+    const l = this.lantern[i];
+    const s = this.sonarLevel(i) * 0.6;
+    return l > s ? l : s;
+  }
+
+  isVisibleWorld(wx, wy) {
+    const tx = Math.floor(wx / TS), ty = Math.floor(wy / TS);
+    if (tx < 0 || ty < 0 || tx >= this.tileMap.w || ty >= this.tileMap.h) return false;
+    return this.lightLevel(ty * this.tileMap.w + tx) > 0.05;
+  }
+
+  /** Is world position currently lit by the lantern */
+  isLanternLit(wx, wy) {
+    const tx = Math.floor(wx / TS), ty = Math.floor(wy / TS);
+    if (tx < 0 || ty < 0 || tx >= this.tileMap.w || ty >= this.tileMap.h) return false;
+    return this.lantern[ty * this.tileMap.w + tx] > 0;
+  }
+
+  _forDisc(wx, wy, radius, fn) {
+    const w = this.tileMap.w, h = this.tileMap.h;
+    const x0 = Math.max(0, Math.floor((wx - radius) / TS));
+    const y0 = Math.max(0, Math.floor((wy - radius) / TS));
+    const x1 = Math.min(w - 1, Math.floor((wx + radius) / TS));
+    const y1 = Math.min(h - 1, Math.floor((wy + radius) / TS));
+    const r2 = radius * radius;
     for (let ty = y0; ty <= y1; ty++) {
+      const cy = ty * TS + TS / 2 - wy;
       for (let tx = x0; tx <= x1; tx++) {
-        const dx = cx - (tx + 0.5);
-        const dy = cy - (ty + 0.5);
-        if (dx * dx + dy * dy <= r * r) {
-          const key = `${tx},${ty}`;
-          this._litTiles.set(key, 0);  // permanent (lantern)
-          this._litTilesSet.add(key);
-          if (this.tileMap.getVis(tx, ty) < VIS.REMEMBERED) {
-            this.tileMap.setVis(tx, ty, VIS.REMEMBERED);
-          }
-        }
+        const cx = tx * TS + TS / 2 - wx;
+        const d2 = cx * cx + cy * cy;
+        if (d2 <= r2) fn(ty * w + tx, tx, ty, Math.sqrt(d2));
       }
     }
   }
 
-  /** Apply a sonar pulse reveal at a world position */
-  applySonar(wx, wy, radius, timeMs, expiresAt) {
-    const cx = wx / TS;
-    const cy = wy / TS;
-    const r  = radius / TS;
-
-    const x0 = Math.max(0, Math.floor(cx - r) - 1);
-    const y0 = Math.max(0, Math.floor(cy - r) - 1);
-    const x1 = Math.min(this.tileMap.w - 1, Math.ceil(cx + r) + 1);
-    const y1 = Math.min(this.tileMap.h - 1, Math.ceil(cy + r) + 1);
-
-    for (let ty = y0; ty <= y1; ty++) {
-      for (let tx = x0; tx <= x1; tx++) {
-        const dx = cx - (tx + 0.5);
-        const dy = cy - (ty + 0.5);
-        if (dx * dx + dy * dy <= r * r) {
-          const key = `${tx},${ty}`;
-          // Keep the latest expiry
-          const existing = this._litTiles.get(key) || 0;
-          if (existing === 0 || expiresAt > existing) {
-            this._litTiles.set(key, expiresAt);
-          }
-          this._litTilesSet.add(key);
-          this.tileMap.setVis(tx, ty, VIS.VISIBLE);
-        }
-      }
+  /** Screen-space vignette */
+  render(ctx, w, h) {
+    if (!this._vignette || this._vw !== w || this._vh !== h) {
+      this._vw = w; this._vh = h;
+      this._vignette = ctx.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, h * 0.85);
+      this._vignette.addColorStop(0, 'rgba(0,0,0,0)');
+      this._vignette.addColorStop(1, 'rgba(0,0,0,0.6)');
     }
-  }
-
-  update(timeMs) {
-    // Expire temporary reveals
-    for (const [key, exp] of this._litTiles) {
-      if (exp !== 0 && timeMs > exp) {
-        this._litTiles.delete(key);
-        this._litTilesSet.delete(key);
-
-        // Downgrade from VISIBLE to REMEMBERED
-        const [tx, ty] = key.split(',').map(Number);
-        if (this.tileMap.getVis(tx, ty) === VIS.VISIBLE) {
-          this.tileMap.setVis(tx, ty, VIS.REMEMBERED);
-        }
-      }
-    }
-  }
-
-  getLitTilesSet() {
-    return this._litTilesSet;
-  }
-
-  /** Render the darkness overlay */
-  render(ctx, canvasW, canvasH) {
-    // The darkness is handled per-tile in TileMap.render
-    // Here we render the vignette around the edges
-    this._renderVignette(ctx, canvasW, canvasH);
-  }
-
-  _renderVignette(ctx, w, h) {
-    const gradient = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.8);
-    gradient.addColorStop(0,   'rgba(0,0,0,0)');
-    gradient.addColorStop(1,   'rgba(0,0,0,0.65)');
-    ctx.fillStyle = gradient;
+    ctx.fillStyle = this._vignette;
     ctx.fillRect(0, 0, w, h);
   }
 }

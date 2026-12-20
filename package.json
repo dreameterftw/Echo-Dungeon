@@ -1,0 +1,11 @@
+{
+  "name": "echo-dungeon",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Sound is your only vision. But the dungeon is listening.",
+  "scripts": {
+    "test": "node tests/run-tests.js",
+    "serve": "npx --yes http-server -p 8080 -c-1 ."
+  }
+}

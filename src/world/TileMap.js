@@ -1,78 +1,175 @@
 // ============================================================
 // ECHO DUNGEON — TileMap
-// Handles rendering tiles with fog-of-war visibility
+// Procedural pixel-art tile rendering with three visibility states.
+// The map keeps a MEMORY of what each tile looked like when last
+// seen. Remembered tiles are drawn from memory, so if the dungeon
+// shifts, the player's mental map is wrong until they look again.
 // ============================================================
 import { CONFIG } from '../config.js';
-import { TILE } from './DungeonGenerator.js';
+import { TILE }   from './DungeonGenerator.js';
 
 const TS = CONFIG.TILE_SIZE;
-const C  = CONFIG.COLOR;
+const UNSEEN = 255;
 
-// Visibility constants
 export const VIS = {
   UNKNOWN:    0,
   REMEMBERED: 1,
   VISIBLE:    2,
 };
 
+const DEFAULT_PALETTE = {
+  floor:  '#121A24', floorDark: '#0D131B', floorLight: '#18222E',
+  wallTop: '#1E2B3A', wallFace: '#172231', wallFaceDark: '#0F1824', wallEdge: '#2C3E52',
+  accent: '#36D9F5',
+};
+
+// ── Helpers ────────────────────────────────────────────────
+function hash2(x, y) {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = (h ^ (h >>> 13)) * 1274126177;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.max(0, Math.min(255, ((n >> 16) & 255) + amt));
+  const g = Math.max(0, Math.min(255, ((n >> 8) & 255) + amt));
+  const b = Math.max(0, Math.min(255, (n & 255) + amt));
+  return `rgb(${r},${g},${b})`;
+}
+
+function isFloorLike(t) {
+  return t === TILE.FLOOR || t === TILE.ENTRY || t === TILE.EXIT || t === TILE.KEY ||
+         t === TILE.CRYSTAL || t === TILE.SWITCH || t === TILE.CHEST || t === TILE.WATER;
+}
+
+/** Build a 16px tile atlas: [floor0..3, wallFace, wallTop, door, entry] */
+function buildAtlas(p) {
+  const c = document.createElement('canvas');
+  c.width = TS * 8; c.height = TS;
+  const g = c.getContext('2d');
+  let seed = 1337;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+  // Floors: flagstones with speckle
+  for (let v = 0; v < 4; v++) {
+    const ox = v * TS;
+    g.fillStyle = p.floor;
+    g.fillRect(ox, 0, TS, TS);
+    // Stone slabs
+    const split = 5 + Math.floor(rnd() * 6);
+    g.fillStyle = p.floorDark;
+    if (v % 2 === 0) {
+      g.fillRect(ox, split, TS, 1);
+      g.fillRect(ox + (v === 0 ? 9 : 4), 0, 1, split);
+      g.fillRect(ox + (v === 0 ? 3 : 11), split + 1, 1, TS - split - 1);
+    } else {
+      g.fillRect(ox + split, 0, 1, TS);
+      g.fillRect(ox, 7 + v, split, 1);
+    }
+    g.fillRect(ox, TS - 1, TS, 1);
+    g.fillRect(ox + TS - 1, 0, 1, TS);
+    // Speckles
+    for (let i = 0; i < 10; i++) {
+      g.fillStyle = rnd() < 0.5 ? p.floorLight : p.floorDark;
+      g.fillRect(ox + Math.floor(rnd() * TS), Math.floor(rnd() * TS), 1, 1);
+    }
+    // Occasional crack / pebble
+    if (v === 3) {
+      g.fillStyle = p.floorDark;
+      g.fillRect(ox + 4, 4, 1, 1); g.fillRect(ox + 5, 5, 1, 1);
+      g.fillRect(ox + 6, 5, 1, 1); g.fillRect(ox + 7, 6, 1, 1);
+      g.fillStyle = p.floorLight;
+      g.fillRect(ox + 11, 11, 2, 1);
+    }
+  }
+
+  // Wall face: bricks
+  {
+    const ox = 4 * TS;
+    g.fillStyle = p.wallFace;
+    g.fillRect(ox, 0, TS, TS);
+    g.fillStyle = p.wallFaceDark;
+    for (let row = 0; row < 4; row++) {
+      const y = row * 4 + 3;
+      g.fillRect(ox, y, TS, 1);
+      const off = row % 2 ? 4 : 0;
+      for (let x = off; x < TS; x += 8) g.fillRect(ox + x, row * 4, 1, 3);
+    }
+    g.fillStyle = shade(p.wallFace, 14);
+    for (let row = 0; row < 4; row++) {
+      const off = row % 2 ? 5 : 1;
+      for (let x = off; x < TS; x += 8) g.fillRect(ox + x, row * 4, 3, 1);
+    }
+    g.fillStyle = 'rgba(0,0,0,0.45)';
+    g.fillRect(ox, TS - 2, TS, 2);
+  }
+
+  // Wall top cap
+  {
+    const ox = 5 * TS;
+    g.fillStyle = p.wallTop;
+    g.fillRect(ox, 0, TS, TS);
+    for (let i = 0; i < 8; i++) {
+      g.fillStyle = rnd() < 0.5 ? shade(p.wallTop, 8) : shade(p.wallTop, -8);
+      g.fillRect(ox + Math.floor(rnd() * TS), Math.floor(rnd() * TS), 2, 1);
+    }
+  }
+
+  // Door
+  {
+    const ox = 6 * TS;
+    g.fillStyle = '#24170C'; g.fillRect(ox, 0, TS, TS);
+    g.fillStyle = '#5A3A1C'; g.fillRect(ox + 2, 1, TS - 4, TS - 2);
+    g.fillStyle = '#6E4823';
+    g.fillRect(ox + 3, 1, 3, TS - 2); g.fillRect(ox + 7, 1, 3, TS - 2); g.fillRect(ox + 11, 1, 2, TS - 2);
+    g.fillStyle = '#3B2510';
+    g.fillRect(ox + 2, 4, TS - 4, 1); g.fillRect(ox + 2, 11, TS - 4, 1);
+    g.fillStyle = '#8A8F99';
+    g.fillRect(ox + 2, 4, 2, 1); g.fillRect(ox + 2, 11, 2, 1);
+    g.fillStyle = '#F5C842';
+    g.fillRect(ox + 11, 7, 2, 2);
+  }
+
+  // Entry plate
+  {
+    const ox = 7 * TS;
+    g.fillStyle = p.floor; g.fillRect(ox, 0, TS, TS);
+    g.fillStyle = shade(p.floor, 10); g.fillRect(ox + 2, 2, TS - 4, TS - 4);
+    g.fillStyle = p.floorDark; g.fillRect(ox + 4, 4, TS - 8, TS - 8);
+    g.fillStyle = 'rgba(54,217,245,0.35)';
+    g.fillRect(ox + 7, 3, 2, 1); g.fillRect(ox + 7, TS - 4, 2, 1);
+    g.fillRect(ox + 3, 7, 1, 2); g.fillRect(ox + TS - 4, 7, 1, 2);
+  }
+  return c;
+}
+
 export class TileMap {
-  constructor(dungeon) {
+  constructor(dungeon, palette = null) {
     this.dungeon = dungeon;
     this.w       = dungeon.mapW;
     this.h       = dungeon.mapH;
 
-    // Visibility grid
-    this.vis = [];
-    for (let y = 0; y < this.h; y++) {
-      this.vis[y] = new Uint8Array(this.w).fill(VIS.UNKNOWN);
-    }
+    this.mem = new Uint8Array(this.w * this.h).fill(UNSEEN);
+    this.vis = [];  // legacy view for VIS consumers
+    for (let y = 0; y < this.h; y++) this.vis[y] = new Uint8Array(this.w);
 
-    // Animated tiles
+    this.palette  = { ...DEFAULT_PALETTE, ...(palette || {}) };
+    this.atlas    = buildAtlas(this.palette);
+    this.sonarRGB = '54,217,245';
     this._animTime = 0;
+    this._getReal = (x, y) => this.dungeon.getTile(x, y);
+    this._getMem  = (x, y) => this._memTile(x, y);
   }
 
   update(dt) {
     this._animTime += dt;
   }
 
-  /** Reveal tiles within radius around world position */
-  revealAt(wx, wy, radius, permanent = false) {
-    const tx0 = Math.floor((wx - radius) / TS);
-    const ty0 = Math.floor((wy - radius) / TS);
-    const tx1 = Math.ceil((wx  + radius) / TS);
-    const ty1 = Math.ceil((wy  + radius) / TS);
-    const cx  = wx / TS;
-    const cy  = wy / TS;
-
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) continue;
-        const dx = cx - (tx + 0.5);
-        const dy = cy - (ty + 0.5);
-        if (dx * dx + dy * dy <= (radius / TS) * (radius / TS)) {
-          if (permanent) {
-            this.vis[ty][tx] = VIS.VISIBLE;
-          } else if (this.vis[ty][tx] < VIS.VISIBLE) {
-            this.vis[ty][tx] = VIS.REMEMBERED;
-          }
-        }
-      }
-    }
-  }
-
-  setVisible(wx, wy, radius) {
-    this.revealAt(wx, wy, radius, false);
-  }
-
-  /** Mark a region as remembered (called after lantern reveal) */
-  rememberRegion(tx0, ty0, tx1, ty1) {
-    for (let ty = Math.max(0, ty0); ty <= Math.min(this.h - 1, ty1); ty++) {
-      for (let tx = Math.max(0, tx0); tx <= Math.min(this.w - 1, tx1); tx++) {
-        if (this.vis[ty][tx] === VIS.VISIBLE) {
-          this.vis[ty][tx] = VIS.REMEMBERED;
-        }
-      }
-    }
+  /** Record the current real tile as the remembered state */
+  remember(tx, ty) {
+    this.mem[ty * this.w + tx] = this.dungeon.tiles[ty][tx];
+    if (this.vis[ty][tx] < VIS.REMEMBERED) this.vis[ty][tx] = VIS.REMEMBERED;
   }
 
   getVis(tx, ty) {
@@ -85,188 +182,169 @@ export class TileMap {
     this.vis[ty][tx] = v;
   }
 
-  render(ctx, camera, currentlyLitTiles) {
+  isKnown(tx, ty) {
+    if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) return false;
+    return this.mem[ty * this.w + tx] !== UNSEEN;
+  }
+
+  _memTile(tx, ty) {
+    if (tx < 0 || ty < 0 || tx >= this.w || ty >= this.h) return TILE.WALL;
+    const m = this.mem[ty * this.w + tx];
+    return m === UNSEEN ? TILE.WALL : m;
+  }
+
+  render(ctx, camera, fog) {
     const camX = Math.floor(camera.x);
     const camY = Math.floor(camera.y);
+    const x0 = Math.max(0, Math.floor(camX / TS) - 1);
+    const y0 = Math.max(0, Math.floor(camY / TS) - 1);
+    const x1 = Math.min(this.w - 1, x0 + Math.ceil(CONFIG.INTERNAL_WIDTH / TS) + 2);
+    const y1 = Math.min(this.h - 1, y0 + Math.ceil(CONFIG.INTERNAL_HEIGHT / TS) + 2);
+    const tiles = this.dungeon.tiles;
+    const rgb = this.sonarRGB;
 
-    const startTX = Math.max(0, Math.floor(camX / TS) - 1);
-    const startTY = Math.max(0, Math.floor(camY / TS) - 1);
-    const endTX   = Math.min(this.w - 1, startTX + Math.ceil(CONFIG.INTERNAL_WIDTH  / TS) + 2);
-    const endTY   = Math.min(this.h - 1, startTY + Math.ceil(CONFIG.INTERNAL_HEIGHT / TS) + 2);
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const i = ty * this.w + tx;
+        if (this.mem[i] === UNSEEN) continue;
 
-    for (let ty = startTY; ty <= endTY; ty++) {
-      for (let tx = startTX; tx <= endTX; tx++) {
-        const tile = this.dungeon.getTile(tx, ty);
-        const vis  = this.getVis(tx, ty);
+        const light = fog.lightLevel(i);
+        const lit   = light > 0.02;
+        const get   = lit ? this._getReal : this._getMem;
+        const tile  = lit ? tiles[ty][tx] : this.mem[i];
+        const px = tx * TS, py = ty * TS;
 
-        if (vis === VIS.UNKNOWN) continue;
+        ctx.globalAlpha = lit ? 0.4 + 0.6 * light : 0.26;
+        this._drawTile(ctx, tile, tx, ty, px, py, get);
 
-        const isLit = currentlyLitTiles && currentlyLitTiles.has(`${tx},${ty}`);
-        const px    = tx * TS;
-        const py    = ty * TS;
-
-        this._renderTile(ctx, tile, px, py, vis, isLit);
+        // Sonar echo tint + glowing wall edges
+        const s = fog.sonarLevel(i);
+        if (s > 0 && fog.lantern[i] < 0.5) {
+          ctx.globalAlpha = 1;
+          if (tile === TILE.WALL) {
+            const a = (0.25 + 0.6 * s).toFixed(2);
+            ctx.fillStyle = `rgba(${rgb},${a})`;
+            if (isFloorLike(get(tx, ty + 1)) || get(tx, ty + 1) === TILE.DOOR) ctx.fillRect(px, py + TS - 1, TS, 1);
+            if (isFloorLike(get(tx, ty - 1)) || get(tx, ty - 1) === TILE.DOOR) ctx.fillRect(px, py, TS, 1);
+            if (isFloorLike(get(tx + 1, ty)) || get(tx + 1, ty) === TILE.DOOR) ctx.fillRect(px + TS - 1, py, 1, TS);
+            if (isFloorLike(get(tx - 1, ty)) || get(tx - 1, ty) === TILE.DOOR) ctx.fillRect(px, py, 1, TS);
+          } else {
+            ctx.fillStyle = `rgba(${rgb},${(0.035 * s).toFixed(3)})`;
+            ctx.fillRect(px, py, TS, TS);
+          }
+        }
+        // Warm lantern light
+        const l = fog.lantern[i];
+        if (l > 0) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = `rgba(255,196,120,${(0.10 * l).toFixed(3)})`;
+          ctx.fillRect(px, py, TS, TS);
+        }
       }
     }
+    ctx.globalAlpha = 1;
   }
 
-  _renderTile(ctx, tile, px, py, vis, isLit) {
-    const alpha = vis === VIS.VISIBLE ? 1.0 : (vis === VIS.REMEMBERED ? 0.45 : 0);
-    if (alpha === 0) return;
+  _drawTile(ctx, tile, tx, ty, px, py, get) {
+    const A = this.atlas;
+    if (tile === TILE.WALL) {
+      // Skip solid rock not adjacent to anything walkable
+      let near = false;
+      for (let dy = -1; dy <= 1 && !near; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const t = get(tx + dx, ty + dy);
+          if (t !== TILE.WALL) { near = true; break; }
+        }
+      }
+      if (!near) return;
+      const below = get(tx, ty + 1);
+      const faceSrc = (below !== TILE.WALL) ? 4 : 5;
+      ctx.drawImage(A, faceSrc * TS, 0, TS, TS, px, py, TS, TS);
+      if (faceSrc === 5) {
+        ctx.fillStyle = this.palette.wallEdge;
+        if (get(tx, ty - 1) !== TILE.WALL) ctx.fillRect(px, py, TS, 1);
+        if (get(tx - 1, ty) !== TILE.WALL) ctx.fillRect(px, py, 1, TS);
+        if (get(tx + 1, ty) !== TILE.WALL) ctx.fillRect(px + TS - 1, py, 1, TS);
+      } else {
+        ctx.fillStyle = this.palette.wallEdge;
+        ctx.fillRect(px, py, TS, 1);
+      }
+      return;
+    }
+    if (tile === TILE.DOOR) {
+      ctx.drawImage(A, 6 * TS, 0, TS, TS, px, py, TS, TS);
+      return;
+    }
 
-    ctx.globalAlpha = alpha;
+    // Floor-like base
+    if (tile === TILE.ENTRY) {
+      ctx.drawImage(A, 7 * TS, 0, TS, TS, px, py, TS, TS);
+    } else {
+      ctx.drawImage(A, (hash2(tx, ty) & 3) * TS, 0, TS, TS, px, py, TS, TS);
+    }
+    // Contact shadow below walls
+    if (get(tx, ty - 1) === TILE.WALL) {
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(px, py, TS, 3);
+    }
 
     switch (tile) {
-      case TILE.WALL: {
-        ctx.fillStyle = isLit ? C.WALL_LIT : C.WALL;
-        ctx.fillRect(px, py, TS, TS);
-        // Add subtle top highlight
-        ctx.fillStyle = isLit ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.03)';
-        ctx.fillRect(px, py, TS, 2);
-        ctx.fillStyle = 'rgba(0,0,0,0.3)';
-        ctx.fillRect(px, py + TS - 2, TS, 2);
-        break;
-      }
-      case TILE.FLOOR:
-      case TILE.ENTRY: {
-        ctx.fillStyle = isLit ? C.FLOOR_LIT : C.FLOOR_MEM;
-        ctx.fillRect(px, py, TS, TS);
-        // Subtle stone texture
-        if (vis === VIS.VISIBLE) {
-          this._drawFloorDetail(ctx, px, py);
-        }
-        if (tile === TILE.ENTRY) {
-          ctx.fillStyle = 'rgba(54,217,245,0.15)';
-          ctx.fillRect(px + 2, py + 2, TS - 4, TS - 4);
-        }
-        break;
-      }
-      case TILE.EXIT: {
-        ctx.fillStyle = isLit ? C.FLOOR_LIT : C.FLOOR_MEM;
-        ctx.fillRect(px, py, TS, TS);
-        this._renderExit(ctx, px, py);
-        break;
-      }
-      case TILE.DOOR: {
-        ctx.fillStyle = '#3A2510';
-        ctx.fillRect(px, py, TS, TS);
-        ctx.fillStyle = '#6B4520';
-        ctx.fillRect(px + 2, py + 1, TS - 4, TS - 2);
-        // Door frame
-        ctx.fillStyle = '#8B6530';
-        ctx.fillRect(px + 1, py, 2, TS);
-        ctx.fillRect(px + TS - 3, py, 2, TS);
-        // Handle
-        ctx.fillStyle = C.GOLD;
-        ctx.fillRect(px + TS - 5, py + 6, 2, 3);
-        break;
-      }
-      case TILE.KEY: {
-        ctx.fillStyle = isLit ? C.FLOOR_LIT : C.FLOOR_MEM;
-        ctx.fillRect(px, py, TS, TS);
-        this._renderKey(ctx, px + TS / 2, py + TS / 2);
-        break;
-      }
-      case TILE.CRYSTAL: {
-        ctx.fillStyle = isLit ? C.FLOOR_LIT : C.FLOOR_MEM;
-        ctx.fillRect(px, py, TS, TS);
-        this._renderCrystal(ctx, px + TS / 2, py + TS / 2, isLit);
-        break;
-      }
-      case TILE.CHEST: {
-        ctx.fillStyle = isLit ? C.FLOOR_LIT : C.FLOOR_MEM;
-        ctx.fillRect(px, py, TS, TS);
-        this._renderChest(ctx, px, py);
-        break;
-      }
-      default: {
-        ctx.fillStyle = C.FLOOR;
-        ctx.fillRect(px, py, TS, TS);
-      }
+      case TILE.EXIT:    this._renderExit(ctx, px, py); break;
+      case TILE.KEY:     this._renderKey(ctx, px + TS / 2, py + TS / 2); break;
+      case TILE.CRYSTAL: this._renderCrystal(ctx, px + TS / 2, py + TS / 2); break;
     }
-
-    ctx.globalAlpha = 1.0;
-  }
-
-  _drawFloorDetail(ctx, px, py) {
-    // Subtle cracks / stone lines
-    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-    ctx.lineWidth   = 1;
-    ctx.beginPath();
-    ctx.moveTo(px + 3, py + 7);
-    ctx.lineTo(px + 7, py + 5);
-    ctx.moveTo(px + 10, py + 11);
-    ctx.lineTo(px + 13, py + 9);
-    ctx.stroke();
   }
 
   _renderExit(ctx, px, py) {
     const t = this._animTime / 1000;
     const pulse = 0.5 + 0.5 * Math.sin(t * 3);
-
-    ctx.fillStyle = `rgba(54,217,245,${0.1 + pulse * 0.15})`;
+    // Stairwell
+    ctx.fillStyle = '#05070B';
     ctx.fillRect(px + 2, py + 2, TS - 4, TS - 4);
-
-    // Arrow pointing down
-    ctx.fillStyle = `rgba(54,217,245,${0.5 + pulse * 0.4})`;
-    ctx.beginPath();
-    ctx.moveTo(px + TS / 2, py + 11);
-    ctx.lineTo(px + TS / 2 - 4, py + 6);
-    ctx.lineTo(px + TS / 2 + 4, py + 6);
-    ctx.closePath();
-    ctx.fill();
-
-    // Outer glow ring
-    ctx.strokeStyle = `rgba(54,217,245,${0.3 + pulse * 0.3})`;
-    ctx.lineWidth   = 1;
-    ctx.strokeRect(px + 1, py + 1, TS - 2, TS - 2);
+    ctx.fillStyle = '#1B2633';
+    ctx.fillRect(px + 3, py + 3, TS - 6, 2);
+    ctx.fillStyle = '#141D28';
+    ctx.fillRect(px + 4, py + 6, TS - 8, 2);
+    ctx.fillStyle = '#0D141C';
+    ctx.fillRect(px + 5, py + 9, TS - 10, 2);
+    ctx.strokeStyle = `rgba(54,217,245,${(0.35 + pulse * 0.4).toFixed(2)})`;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px + 1.5, py + 1.5, TS - 3, TS - 3);
   }
 
   _renderKey(ctx, cx, cy) {
-    ctx.fillStyle = C.GOLD;
-    // Key head (circle)
-    ctx.beginPath();
-    ctx.arc(cx - 2, cy, 3, 0, Math.PI * 2);
-    ctx.fill();
-    // Key blade
-    ctx.fillRect(cx, cy - 1, 5, 2);
-    ctx.fillRect(cx + 3, cy + 1, 1, 2);
-    ctx.fillRect(cx + 5, cy + 1, 1, 2);
+    const bob = Math.round(Math.sin(this._animTime / 250));
+    cy += bob;
+    ctx.fillStyle = 'rgba(245,200,66,0.18)';
+    ctx.fillRect(cx - 6, cy - 5, 12, 10);
+    ctx.fillStyle = '#F5C842';
+    ctx.fillRect(cx - 5, cy - 2, 4, 4);
+    ctx.fillStyle = '#05070B';
+    ctx.fillRect(cx - 4, cy - 1, 2, 2);
+    ctx.fillStyle = '#F5C842';
+    ctx.fillRect(cx - 1, cy - 1, 6, 2);
+    ctx.fillRect(cx + 2, cy + 1, 1, 2);
+    ctx.fillRect(cx + 4, cy + 1, 1, 2);
+    ctx.fillStyle = '#FFF2B0';
+    ctx.fillRect(cx - 5, cy - 2, 1, 1);
   }
 
-  _renderCrystal(ctx, cx, cy, isLit) {
+  _renderCrystal(ctx, cx, cy) {
     const t     = this._animTime / 1000;
     const pulse = 0.5 + 0.5 * Math.sin(t * 2.5);
-    const color = isLit ? `rgba(138,104,199,${0.5 + pulse * 0.4})`
-                        : `rgba(138,104,199,${0.3 + pulse * 0.2})`;
-
-    ctx.fillStyle = color;
+    ctx.fillStyle = `rgba(138,104,199,${(0.15 + pulse * 0.15).toFixed(2)})`;
     ctx.beginPath();
-    ctx.moveTo(cx,     cy - 6);
-    ctx.lineTo(cx + 3, cy - 1);
-    ctx.lineTo(cx + 4, cy + 4);
-    ctx.lineTo(cx,     cy + 6);
-    ctx.lineTo(cx - 4, cy + 4);
-    ctx.lineTo(cx - 3, cy - 1);
-    ctx.closePath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
     ctx.fill();
-
-    // Inner shine
-    ctx.fillStyle = `rgba(255,255,255,${0.2 + pulse * 0.15})`;
-    ctx.beginPath();
-    ctx.moveTo(cx - 1, cy - 4);
-    ctx.lineTo(cx + 1, cy - 2);
-    ctx.lineTo(cx,     cy + 1);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  _renderChest(ctx, px, py) {
-    ctx.fillStyle = '#5C3D1E';
-    ctx.fillRect(px + 1, py + 4, TS - 2, TS - 6);
-    ctx.fillStyle = '#8B6530';
-    ctx.fillRect(px + 1, py + 4, TS - 2, 4);
-    ctx.fillStyle = C.GOLD;
-    ctx.fillRect(px + 6, py + 7, 3, 2);
+    ctx.fillStyle = '#5B3F92';
+    ctx.fillRect(cx - 3, cy - 2, 6, 7);
+    ctx.fillStyle = '#8A68C7';
+    ctx.fillRect(cx - 2, cy - 5, 4, 9);
+    ctx.fillRect(cx - 4, cy + 1, 2, 3);
+    ctx.fillRect(cx + 2, cy, 2, 4);
+    ctx.fillStyle = `rgba(220,205,255,${(0.6 + pulse * 0.4).toFixed(2)})`;
+    ctx.fillRect(cx - 1, cy - 4, 1, 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(cx - 4, cy + 4, 8, 1);
   }
 }
