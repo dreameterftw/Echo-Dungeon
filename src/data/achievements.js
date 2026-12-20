@@ -11,5 +11,6 @@ export const ACHIEVEMENTS = [
   { id: 'GHOST',   name: 'Ghost',                desc: 'Avoid 10 enemies in one run.',            check: r => r.enemiesAvoided >= 10 },
   { id: 'LORE',    name: 'Lore Keeper',          desc: 'Collect 5 notes in one run.',             check: r => r.collectibles >= 5 },
   { id: 'SCREAM',  name: 'Inside Voice? Never.',  desc: 'Scream 20 times in one run.',            check: r => (r.screams || 0) >= 20 },
+  { id: 'GEM',     name: 'Greedy Miner',         desc: 'Escape while carrying the gem.',          check: r => r.won && !!r.gem },
   { id: 'PACIFIST',name: 'Untouched',            desc: 'Win without taking damage.',              check: r => r.won && (r.damageTaken || 0) === 0 },
 ];

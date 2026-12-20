@@ -27,7 +27,10 @@ export class VictoryScreen extends Screen {
 
   onShow(summary) {
     clear(this._ending);
-    STORY.ending.forEach((line, i) => {
+    const gemName = summary.gem ? (summary.gem === 'emerald' ? 'deep green' : 'blood') : null;
+    const lines = [...STORY.ending,
+      gemName ? STORY.endingGem.replace('{gem}', gemName) : STORY.endingNoGem];
+    lines.forEach((line, i) => {
       this._ending.append(h('p', { style: { animationDelay: `${0.4 + i * 1.1}s` } }, line));
     });
     this._score.textContent = `Final score ${summary.score}${summary.isBest ? '  ·  new best on this device' : ''}`;
@@ -39,6 +42,7 @@ export class VictoryScreen extends Screen {
       ['Enemies avoided', summary.enemiesAvoided],
       ['Notes found',     summary.collectibles],
       ['Time bonus',      `+${summary.timeBonus}`],
+      ['Gem',             summary.gem ? `${summary.gem[0].toUpperCase() + summary.gem.slice(1)} +${summary.gemBonus}` : 'left behind'],
       ['Noise penalty',   `-${summary.noisePenalty}`],
     ];
     for (const [k, v] of rows) this._stats.append(h('dt', {}, k), h('dd', {}, String(v)));

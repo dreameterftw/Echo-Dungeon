@@ -20,11 +20,11 @@ export class MainMenu extends Screen {
         h('p', { class: 'menu-tagline' }, 'Sound is your only vision. But the dungeon is listening.'),
       ),
       h('nav', { class: 'menu-buttons' },
-        this.button('Play', () => game.openClassSelect({ daily: false }), 'btn-primary'),
+        this.button('Play', () => game.openStory({ daily: false }), 'btn-primary'),
         this.button('How to Play', () => game.ui.show('howTo')),
         h('button', {
           class: 'btn',
-          onclick: () => { game.audio?.playMenuConfirm(); game.openClassSelect({ daily: true }); },
+          onclick: () => { game.audio?.playMenuConfirm(); game.openStory({ daily: true }); },
           onmouseenter: () => game.audio?.playMenuSelect(),
         }, 'Daily Seed ', this._daily),
         this.button('Settings', () => game.ui.show('settings', { back: 'mainMenu' })),

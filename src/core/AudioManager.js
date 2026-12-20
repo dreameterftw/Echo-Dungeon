@@ -295,6 +295,57 @@ export class AudioManager {
     this._playTone(48, 0.2, 1.4, 'sawtooth', t, 1.0);
   }
 
+  /** A rock slams into the floor (collapse) */
+  playRockImpact(vol = 1) {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playNoise(0.3 * vol, 0.45, t, 0.4);
+    this._playTone(70, 0.25 * vol, 0.35, 'triangle', t, 0.3);
+    this._playTone(140, 0.08 * vol, 0.12, 'square', t, 0.1);
+  }
+
+  /** Low tremor (collapse warning) */
+  playTremor(vol = 1) {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playNoise(0.18 * vol, 2.2, t, 1.8);
+    this._playTone(36, 0.22 * vol, 2.2, 'sawtooth', t, 1.8);
+    this._playTone(41, 0.12 * vol, 2.0, 'sine', t + 0.3, 1.6);
+  }
+
+  /** Faint crystalline hum of the carried gem */
+  playGemHum() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playTone(880, 0.025, 0.9, 'sine', t, 0.8);
+    this._playTone(1320, 0.015, 0.7, 'sine', t + 0.05, 0.6);
+  }
+
+  /** Key fragments fuse */
+  playForge() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    [523, 659, 784, 1046].forEach((f, i) => this._playTone(f, 0.12, 0.5, 'triangle', t + i * 0.09, 0.4));
+    this._playNoise(0.06, 0.3, t, 0.25);
+  }
+
+  /** Wrong answer: stone shriek */
+  playShriek() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playChirp(1400, 300, 0.16, t);
+    this._playChirp(1250, 240, 0.12, t + 0.06);
+    this._playNoise(0.15, 0.5, t, 0.4);
+  }
+
+  /** The last door opens */
+  playGateOpen() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playTone(55, 0.25, 2.5, 'sawtooth', t, 2.0);
+    [392, 494, 587, 784].forEach((f, i) => this._playTone(f, 0.08, 2.2, 'sine', t + 0.6 + i * 0.25, 1.8));
+  }
+
   /** Off-key opera note (Screamer comedy beat) */
   playOpera() {
     if (!this._ready) return;

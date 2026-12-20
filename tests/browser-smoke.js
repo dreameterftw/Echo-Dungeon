@@ -90,29 +90,65 @@ window.__t = {
   },
   stand(tx, ty) { __echo.player.x = tx * 16 + 8; __echo.player.y = ty * 16 + 8; },
   peace() { for (const e of __echo.enemies) { e.alive = false; } },
-  dismissCard() { const fc = __echo.ui.screens.floorCard; fc._shownAt = 0; fc._done(); },
+  dismissCard() { const cs = __echo.ui.screens.cutscene; if (cs.visible) cs._finish(); const fc = __echo.ui.screens.floorCard; fc._shownAt = 0; fc._done(); },
 };
 true;`;
 
-async function clearFloor(TILE) {
+async function clearFloor(TILE, { wrongForgeFirst = false, shotName = null } = {}) {
   await evaluate(`__t.peace()`);
-  await evaluate(`(() => { const k = __t.tileOf(${TILE.KEY}); __t.stand(k.tx, k.ty); })()`);
-  await sleep(120);
-  await evaluate(`__echo.input.triggerAction('interact')`);
-  await sleep(120);
-  const hasKey = await evaluate(`__echo.player.hasKey`);
+  const parts = await evaluate(`__echo.dungeon.findTiles(11).length`);
+  let hasKey;
+  if (parts) {
+    for (let i = 0; i < parts; i++) {
+      await evaluate(`(() => { const k = __echo.dungeon.findTiles(11)[0]; __t.stand(k.tx, k.ty); })()`);
+      await sleep(120);
+      await evaluate(`__echo.input.triggerAction('interact')`);
+      await sleep(120);
+    }
+    hasKey = await evaluate(`__echo.keyParts.found === __echo.keyParts.total && __echo.dungeon.findTiles(11).length === 0`);
+  } else {
+    await evaluate(`(() => { const k = __t.tileOf(${TILE.KEY}); __t.stand(k.tx, k.ty); })()`);
+    await sleep(120);
+    await evaluate(`__echo.input.triggerAction('interact')`);
+    await sleep(120);
+    hasKey = await evaluate(`__echo.player.hasKey`);
+  }
   const doors = await evaluate(`__echo.dungeon.findTiles(3).length`);
   if (doors) {
     await evaluate(`(() => { const d = __echo.dungeon.findTiles(3)[0]; __t.goTo(d.tx, d.ty); })()`);
     await sleep(120);
     await evaluate(`__echo.input.triggerAction('interact')`);
-    await sleep(120);
+    await sleep(300);
+    if (parts) {
+      check(await evaluate(`!document.getElementById('keyForge').classList.contains('hidden') && __echo.gameState === 'PAUSED'`), `key forge opens with ${parts} fragments`);
+      if (wrongForgeFirst) {
+        for (let id = parts - 1; id >= 0; id--) await evaluate(`document.querySelector('#keyForge .forge-piece[data-piece="${id}"]').click()`);
+        await sleep(200);
+        if (shotName) await shot(shotName + '-wrong');
+        const noiseBefore = await evaluate(`__echo.noiseSystem.totalNoise`);
+        await evaluate(`[...document.querySelectorAll('#keyForge button')].find(b => b.textContent === 'Forge the key').click()`);
+        await sleep(300);
+        check(await evaluate(`__echo.gameState === 'PLAYING' && __echo._forgeFails === 1 && __echo.dungeon.findTiles(3).length > 0`), 'wrong fragment order fails and keeps the door shut');
+        check(await evaluate(`__echo.noiseSystem.totalNoise`) > noiseBefore, 'wrong forge makes noise');
+        await evaluate(`__echo.input.triggerAction('interact')`);
+        await sleep(300);
+      }
+      for (let id = 0; id < parts; id++) await evaluate(`document.querySelector('#keyForge .forge-piece[data-piece="${id}"]').click()`);
+      await sleep(200);
+      if (shotName) await shot(shotName);
+      await evaluate(`[...document.querySelectorAll('#keyForge button')].find(b => b.textContent === 'Forge the key').click()`);
+      await sleep(300);
+      check(await evaluate(`__echo.gameState === 'PLAYING'`), 'forge closes, back to playing');
+    }
   }
   return { hasKey, doorsLeft: await evaluate(`__echo.dungeon.findTiles(3).length`), doorsBefore: doors };
 }
 
+const FLOOR_ZOOM = [1, 1.08, 1.16, 1.24, 1.3];
+
 (async () => {
   const TILE = { DOOR: 3, EXIT: 4, KEY: 9, CRYSTAL: 7 };
+  let gemFound = false;
   try {
     await connect();
     await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
@@ -137,9 +173,31 @@ async function clearFloor(TILE) {
       check(await evaluate(`__echo.ui.current`) === 'mainMenu', `back from ${screen}`);
     }
 
-    console.log('Class select');
+    console.log('Intro cutscene');
     await evaluate(`[...document.querySelectorAll('#mainMenu button')].find(b => b.textContent.startsWith('Play')).click()`);
+    await sleep(1500);
+    check(await evaluate(`!document.getElementById('cutscene').classList.contains('hidden')`), 'Play opens the story cutscene');
+    await shot('02a-cutscene-cottage');
+    // Advance to the "name" scene: finish + next for every line of scene 1
+    const advanceScene = async () => {
+      const start = await evaluate(`__echo.ui.screens.cutscene._scene`);
+      for (let i = 0; i < 12 && await evaluate(`__echo.ui.screens.cutscene._scene`) === start; i++) {
+        await evaluate(`document.getElementById('cutscene').click()`); await sleep(60);
+      }
+    };
+    await advanceScene();
+    await sleep(2600);
+    check(await evaluate(`__echo.ui.screens.cutscene.sceneName`) === 'name', 'second scene shows the name');
+    check(await evaluate(`getComputedStyle(document.querySelector('.cs-bigname')).opacity`) > 0.5, 'LENA is displayed');
+    await shot('02b-cutscene-name');
+    await advanceScene(); await sleep(1500); await shot('02c-cutscene-mine');
+    await advanceScene(); await sleep(2400); await shot('02d-cutscene-collapse');
+    await advanceScene(); await sleep(2000); await shot('02e-cutscene-dark');
+    await evaluate(`document.querySelector('.cs-skip').click()`);
     await sleep(500);
+
+    console.log('Class select');
+    check(await evaluate(`!document.getElementById('classSelect').classList.contains('hidden')`), 'cutscene leads to class select');
     await shot('03-class-select');
     await evaluate(`document.querySelectorAll('.class-card')[1].click()`);  // scout
     await sleep(1200);
@@ -238,17 +296,44 @@ async function clearFloor(TILE) {
         await sleep(400);
         await shot('12c-creatures');
       }
-      const r = await clearFloor(TILE);
-      check(r.hasKey, `floor ${f}: key picked up`);
+      // Optional gem
+      if (await evaluate(`__echo.dungeon.findTiles(12).length`)) {
+        await evaluate(`(() => { const g = __echo.dungeon.findTiles(12)[0]; __t.stand(g.tx, g.ty); })()`);
+        await sleep(150);
+        await shot('12d-gem');
+        await evaluate(`__echo.input.triggerAction('interact')`);
+        await sleep(200);
+        check(await evaluate(`__echo.hasGem && __echo.noiseSystem.playerNoiseMult > 1 && __echo.score.currentRun.gem`), `floor ${f}: gem taken, creatures hear further`);
+        gemFound = true;
+      }
+      // Collapse timer runs out (floor 2)
+      if (f === 1) {
+        await evaluate(`(() => { const g = __echo; g.player.isInvincible = true; g.player._iframeTimer = 99999; g.collapse.elapsed = g.collapse.limitMs - 31000; })()`);
+        await sleep(1500);
+        check(await evaluate(`document.querySelector('.hud-timer').classList.contains('crit')`), 'timer turns red under 30s');
+        await evaluate(`__echo.collapse.elapsed = __echo.collapse.limitMs - 300`);
+        await sleep(3500);
+        check(await evaluate(`__echo.collapse.collapsing && /COLLAPSING/.test(document.querySelector('.hud-timer').textContent)`), 'floor collapses when the timer runs out');
+        check(await evaluate(`__echo.collapse.rocks.length > 0 || __echo.tileMap.props.size > 0`), 'rocks fall during the collapse');
+        await shot('12e-collapse');
+      }
+      const r = await clearFloor(TILE, f === 3 ? { wrongForgeFirst: true, shotName: '11b-forge' } : {});
+      check(r.hasKey, `floor ${f}: key (or all fragments) collected`);
       if (r.doorsBefore) check(r.doorsLeft < r.doorsBefore, `floor ${f}: door opened`);
       await evaluate(`(() => { const e = __t.tileOf(${TILE.EXIT}); __t.stand(e.tx, e.ty); })()`);
       await sleep(150);
       await evaluate(`__echo.input.triggerAction('interact')`);
       await sleep(400);
       check(await evaluate(`__echo.currentFloor`) === f + 1, `advanced to floor ${f + 1}`);
-      if (f === 2) await shot('10-floor3-card');
+      if (f === 1 || f === 4) {
+        check(await evaluate(`__echo.ui.current === 'cutscene' && __echo.ui.screens.cutscene.sceneName === 'memory'`), `memory flash after floor ${f}`);
+        await sleep(f === 1 ? 2500 : 1800);
+        await shot(`10m-memory-${f}`);
+      }
+      if (f === 2) { await evaluate(`__echo.ui.screens.cutscene._finish()`); await sleep(300); await shot('10-floor3-card'); }
       await evaluate(`__t.dismissCard()`);
       await sleep(600);
+      check(Math.abs(await evaluate(`__echo.camera.zoom`) - FLOOR_ZOOM[f]) < 1e-6, `floor ${f + 1} zoom ${FLOOR_ZOOM[f]}`);
       if (f === 2) {
         await evaluate(`__echo.input.triggerAction('pulseScream')`); await sleep(900);
         await shot('11-floor3-play');
@@ -278,8 +363,28 @@ async function clearFloor(TILE) {
     }
     check(await evaluate(`__echo.boss.isDefeated`), 'boss defeated after 3 crystal rounds');
     check(await evaluate(`(() => { const g = __echo; g.boss.phase = 2; g._corruptMemory(g.player, 10); return true; })()`), 'memory corruption runs');
-    await sleep(7000);
-    check(await evaluate(`__echo.gameState`) === 'VICTORY', 'victory reached');
+    check(gemFound, 'the gem appeared on one of floors 2-4');
+    await sleep(4000);
+    check(await evaluate(`__echo.gateRaised && __echo.gameState === 'PLAYING'`), 'boss defeat raises the last door (no auto-victory)');
+    const openGate = async () => {
+      await evaluate(`(() => { const r = __echo.dungeon.exitRoom; __t.stand(r.cx, r.cy); })()`);
+      await sleep(150);
+      await evaluate(`__echo.input.triggerAction('interact')`);
+      await sleep(400);
+    };
+    await openGate();
+    check(await evaluate(`!document.getElementById('nameGate').classList.contains('hidden')`), 'last door asks for a name');
+    await evaluate(`(() => { const i = document.querySelector('.gate-input'); i.value = 'Mira'; })()`);
+    await shot('13b-gate');
+    await evaluate(`document.querySelector('.gate-form button[type=submit]').click()`);
+    await sleep(400);
+    check(await evaluate(`__echo._gateFails === 1 && __echo.gameState === 'PLAYING' && !__echo._gateOpened`), 'wrong name is rejected');
+    await openGate();
+    await evaluate(`(() => { const i = document.querySelector('.gate-input'); i.value = '  lena '; })()`);
+    await evaluate(`document.querySelector('.gate-form button[type=submit]').click()`);
+    await sleep(3500);
+    check(await evaluate(`__echo.gameState`) === 'VICTORY', 'speaking her name wins');
+    check(await evaluate(`/Gem/.test(document.getElementById('victoryScreen').textContent)`), 'victory lists the gem');
     await sleep(6500);
     await shot('14-victory');
 

@@ -4,7 +4,12 @@
 
 A pixel-art stealth-horror browser game. You explore a pitch-black dungeon using **sonar pulses**: every pulse reveals walls, items and creatures for a few seconds. And every pulse is a noise that the creatures can hear.
 
-**Live demo:** _add your GitHub Pages link here once deployed_
+**Live demo:** https://dreameterftw.github.io/Echo-Dungeon/
+
+## Story
+Elias Marrow digs gems for a living. Before he leaves for the sealed Hollowdeep mine, his wife **Lena** presses her hand to his lantern: *"If you get lost down there, say my name."* A cave-in seals the tunnel behind him. The only way out is down.
+
+After every floor, Elias gets a **flash of memory** of Lena, and each one is more corrupted than the last: the dungeon is feeding on what he loves. At the bottom, the last door has no lock. It asks for her name.
 
 ---
 
@@ -50,12 +55,19 @@ Each floor you get **3 screams** and a few **class-ability charges** (Sneak 3, S
 | Scout | +30% pulse range, 2 stones | Deep Sonar ×2 per floor: huge reveal at normal noise |
 | Trickster | 5 stones | Decoy Echo ×3 per floor: throw a sound where you aim |
 
+### Pressure
+- **Collapse timer:** every floor has a time limit. Tremors warn you at 60s and 30s. When it runs out the floor collapses: rocks fall (watch for the shadow and red ring), the impacts draw creatures toward you, and the walls shift twice as fast.
+- **Zoom:** each floor deeper zooms in further, so you see less around you.
+- **Key fragments:** on floors 3–5 the key is broken into 3, 4 and 5 pieces. At the sealed door, join them in order: the ring first, the teeth last, with every tab matching the next piece's notch. A wrong fit shrieks through the dungeon.
+- **The gem (optional):** a ruby or emerald hides on one of floors 2–4. Escaping with it is worth **+2500**, but it hums, and while you carry it every sound you make carries 50% further.
+- **Shifting walls (floors 3–5):** wall segments in rooms *and* corridors rise and sink. They rumble and flicker amber about a second before they move.
+
 ### Floors
 1. **The Forgotten Entry**: tutorial, Listeners
 2. **The Echo Halls**: resonance crystals re-emit your pulses; misleading echoes
 3. **The Shifting Maze**: moving walls, the Stalker
 4. **The Silent Depths**: dead zones that swallow sonar, Screamers
-5. **The Resonance Chamber**: the boss. Strike all three crystals to crack a core (three cores). It imitates your pulses, lures guards with fake echoes, and from phase 2 it edits your memory of the room. Vary your pulses: it learns rhythms.
+5. **The Resonance Chamber**: the boss, then the last door (type her name). Strike all three crystals to crack a core (three cores). It imitates your pulses, lures guards with fake echoes, and from phase 2 it edits your memory of the room. Vary your pulses: it learns rhythms.
 
 ## Features
 - Procedural, **seeded**, provably solvable dungeons (flood-fill validated)
@@ -92,7 +104,7 @@ Open `index.html?demo=1`, then:
 - **X**: trigger a comedy event
 
 ## Deploy (GitHub Pages)
-Settings → Pages → Deploy from branch → `main` / root. All paths are relative and there's no build step.
+Served from the `gh-pages` branch (a copy of the stable build). All paths are relative and there's no build step: to redeploy, push the latest build to `gh-pages`.
 
 ## Tech
 HTML5 Canvas 2D (480×270 internal, integer-scaled) · Web Audio API · Vanilla JS ES modules · LocalStorage · Service Worker. No frameworks, no backend, no paid services.

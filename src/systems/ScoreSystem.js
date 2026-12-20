@@ -6,6 +6,7 @@
 import { CONFIG }       from '../config.js';
 import { ACHIEVEMENTS } from '../data/achievements.js';
 
+export const GEM_BONUS = 2500;
 const STORAGE_KEY = 'echoDungeon_scores';
 
 export class ScoreSystem {
@@ -34,6 +35,8 @@ export class ScoreSystem {
       seed:           0,
       seconds:        0,
       date:           0,
+      gem:            null,
+      gemBonus:       0,
     };
   }
 
@@ -63,6 +66,8 @@ export class ScoreSystem {
     if (r.quietestFloor === null || floorNoise < r.quietestFloor) r.quietestFloor = floorNoise;
   }
 
+  setGem(kind)        { this._currentRun.gem = kind; }
+
   addNoise(amount)    { this._currentRun.totalNoise += amount; }
   addScream()         { this._currentRun.screams++; }
   addDamage(n = 1)    { this._currentRun.damageTaken += n; }
@@ -91,7 +96,8 @@ export class ScoreSystem {
 
     const timeBonus    = won ? Math.floor(CONFIG.SCORE.TIME_BONUS * Math.min(2, 900 / Math.max(seconds, 1))) : 0;
     const noisePenalty = Math.floor(r.totalNoise * CONFIG.SCORE.NOISE_PENALTY);
-    r.score = Math.max(0, r.score + timeBonus - noisePenalty);
+    r.gemBonus = won && r.gem ? GEM_BONUS : 0;
+    r.score = Math.max(0, r.score + timeBonus + r.gemBonus - noisePenalty);
 
     const before = this.getBestScore();
     this._runs.push({ ...r });

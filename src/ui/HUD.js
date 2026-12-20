@@ -2,7 +2,7 @@
 // ECHO DUNGEON — In-game HUD (DOM overlay)
 // Only writes to the DOM when a value actually changes.
 // ============================================================
-import { h } from './dom.js';
+import { h, formatTime } from './dom.js';
 
 export class HUD {
   constructor(root, game) {
@@ -15,6 +15,8 @@ export class HUD {
     this._noiseFill = h('div', { class: 'hud-noise-fill' });
     this._stones  = h('div', { class: 'hud-stat', title: 'Stones' });
     this._key     = h('div', { class: 'hud-stat hud-key hidden', title: 'Key' }, '⚷ KEY');
+    this._gem     = h('div', { class: 'hud-stat hud-gem hidden', title: 'Gem (creatures hear you further)' });
+    this._timer   = h('div', { class: 'hud-timer' });
     this._fps     = h('div', { class: 'hud-fps hidden' });
     this._prompt  = h('div', { class: 'hud-prompt hidden' });
     this._hint    = h('div', { class: 'hud-hint hidden' });
@@ -37,13 +39,13 @@ export class HUD {
 
     this.el = h('div', { id: 'hud', class: 'hidden' },
       this._flash, this._danger,
-      h('div', { class: 'hud-top-left' }, this._floor, this._hearts),
+      h('div', { class: 'hud-top-left' }, this._floor, this._hearts, this._timer),
       h('div', { class: 'hud-top-center' }, this._objective),
       h('div', { class: 'hud-top-right' },
         h('div', { class: 'hud-noise', title: 'Noise' },
           h('span', { class: 'hud-noise-label' }, 'NOISE'),
           h('div', { class: 'hud-noise-bar' }, this._noiseFill)),
-        this._stones, this._key, pauseBtn),
+        this._stones, this._key, this._gem, pauseBtn),
       h('div', { class: 'hud-bottom' },
         this._prompt,
         h('div', { class: 'hud-slots' },
@@ -106,7 +108,30 @@ export class HUD {
       this._noiseFill.classList.toggle('loud', v > 0.6);
     });
     this._set('stones', p.stonesRemaining, v => { this._stones.textContent = `● ${v}`; });
-    this._set('key', p.hasKey, v => this._key.classList.toggle('hidden', !v));
+    const kp = game.keyParts;
+    let keyText = '';
+    if (p.hasKey) keyText = '⚷ KEY';
+    else if (kp && kp.total > 1 && !game.doorOpened) keyText = '⚷ ' + '◆'.repeat(kp.found) + '◇'.repeat(kp.total - kp.found);
+    this._set('key', keyText, v => {
+      this._key.textContent = v;
+      this._key.classList.toggle('hidden', !v);
+    });
+    this._set('gem', game.hasGem ? game.gemKind : '', v => {
+      this._gem.textContent = v ? `◆ ${v.toUpperCase()}` : '';
+      this._gem.className = `hud-stat hud-gem ${v ? 'gem-' + v : 'hidden'}`;
+    });
+
+    // Collapse timer
+    const col = game.collapse;
+    if (col) {
+      const rem = col.remainingMs;
+      const txt = col.collapsing ? 'COLLAPSING' : formatTime(Math.ceil(rem / 1000));
+      const cls = col.collapsing ? 'collapse' : rem < 30000 ? 'crit' : rem < 60000 ? 'warn' : '';
+      this._set('timer', txt + cls, () => {
+        this._timer.textContent = col.collapsing ? '⚠ COLLAPSING — GET OUT' : `⧗ ${txt}`;
+        this._timer.className = `hud-timer ${cls}`;
+      });
+    }
 
     // Cooldowns
     const s = game.sonarSystem;
