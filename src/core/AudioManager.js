@@ -1,0 +1,422 @@
+// ============================================================
+// ECHO DUNGEON — AudioManager
+// All audio via Web Audio API — no external files required
+// ============================================================
+
+export class AudioManager {
+  constructor() {
+    this._ctx        = null;
+    this._master     = null;
+    this._sfxGain    = null;
+    this._ambGain    = null;
+    this._muted      = false;
+    this._ready      = false;
+
+    // Settings
+    this.masterVolume  = 0.7;
+    this.sfxVolume     = 0.8;
+    this.ambientVolume = 0.4;
+
+    // Ambient loop nodes
+    this._ambientNodes = [];
+
+    // Active sources for cleanup
+    this._sources = new Set();
+
+    // Load from storage
+    this._loadSettings();
+  }
+
+  // ── Initialization ──────────────────────────────────────
+
+  /** Must be called after a user gesture */
+  async init() {
+    if (this._ready) return;
+    try {
+      this._ctx    = new (window.AudioContext || window.webkitAudioContext)();
+      this._master = this._ctx.createGain();
+      this._sfxGain = this._ctx.createGain();
+      this._ambGain = this._ctx.createGain();
+
+      this._sfxGain.connect(this._master);
+      this._ambGain.connect(this._master);
+      this._master.connect(this._ctx.destination);
+
+      this._applyVolumes();
+
+      if (this._ctx.state === 'suspended') {
+        await this._ctx.resume();
+      }
+
+      this._ready = true;
+      this._startAmbient();
+    } catch (e) {
+      console.warn('[Audio] Web Audio API unavailable:', e.message);
+    }
+  }
+
+  _applyVolumes() {
+    if (!this._master) return;
+    this._master.gain.setTargetAtTime(
+      this._muted ? 0 : this.masterVolume, this._ctx.currentTime, 0.05);
+    this._sfxGain.gain.setTargetAtTime(this.sfxVolume, this._ctx.currentTime, 0.05);
+    this._ambGain.gain.setTargetAtTime(this.ambientVolume, this._ctx.currentTime, 0.05);
+  }
+
+  // ── Sonar Pulses ─────────────────────────────────────────
+
+  playPulse(type = 'normal') {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+
+    switch (type) {
+      case 'whisper':
+        this._playTone(880, 0.06, 0.6, 'sine', t, 0.3);
+        this._playTone(1200, 0.03, 0.4, 'sine', t + 0.05, 0.25);
+        break;
+      case 'normal':
+        this._playTone(440, 0.14, 0.9, 'sine', t, 0.4);
+        this._playTone(660, 0.08, 0.6, 'sine', t + 0.08, 0.3);
+        this._playChirp(400, 600, 0.1, t + 0.02);
+        break;
+      case 'scream':
+        this._playTone(220, 0.22, 1.2, 'sawtooth', t, 0.6);
+        this._playTone(330, 0.15, 1.0, 'sawtooth', t + 0.05, 0.5);
+        this._playNoise(0.1, 0.3, t, 0.4);
+        break;
+    }
+  }
+
+  // ── Echoes ───────────────────────────────────────────────
+
+  playEcho(delayMs = 400) {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime + delayMs / 1000;
+    this._playTone(550, 0.05, 0.6, 'sine', t, 0.5);
+  }
+
+  playFakeEcho() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playTone(540, 0.07, 0.8, 'sine', t, 0.6);
+    this._playTone(560, 0.04, 0.5, 'triangle', t + 0.1, 0.3);
+  }
+
+  // ── Player ───────────────────────────────────────────────
+
+  playFootstep() {
+    if (!this._ready) return;
+    const freqs = [140, 155, 130, 160];
+    const f = freqs[Math.floor(Math.random() * freqs.length)];
+    this._playTone(f, 0.04, 0.08, 'triangle', this._ctx.currentTime, 0.06);
+  }
+
+  playDamage() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playNoise(0.3, 0.3, t, 0.4);
+    this._playTone(180, 0.2, 0.3, 'sawtooth', t, 0.3);
+  }
+
+  playDeath() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    // Sad kazoo
+    this._playTone(330, 0.2, 0.8, 'sawtooth', t, 0.6);
+    this._playTone(294, 0.18, 0.7, 'sawtooth', t + 0.3, 0.5);
+    this._playTone(262, 0.15, 1.0, 'sawtooth', t + 0.6, 0.8);
+  }
+
+  // ── Items / Interactions ─────────────────────────────────
+
+  playPickup() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playChirp(600, 900, 0.12, t);
+    this._playTone(1200, 0.08, 0.3, 'sine', t + 0.1, 0.2);
+  }
+
+  playDoorUnlock() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playTone(400, 0.15, 0.4, 'triangle', t, 0.3);
+    this._playTone(600, 0.12, 0.3, 'triangle', t + 0.15, 0.3);
+    this._playTone(800, 0.10, 0.4, 'sine', t + 0.3, 0.3);
+  }
+
+  playStoneThrow() {
+    if (!this._ready) return;
+    this._playNoise(0.08, 0.1, this._ctx.currentTime, 0.15);
+  }
+
+  playStoneImpact() {
+    if (!this._ready) return;
+    this._playNoise(0.15, 0.2, this._ctx.currentTime, 0.3);
+    this._playTone(200, 0.1, 0.1, 'triangle', this._ctx.currentTime, 0.15);
+  }
+
+  // ── Crystal ──────────────────────────────────────────────
+
+  playCrystal(pitch = 1) {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    const f = 880 * pitch;
+    this._playTone(f, 0.15, 1.5, 'sine', t, 1.0);
+    this._playTone(f * 1.5, 0.08, 1.2, 'sine', t + 0.05, 0.9);
+    this._playTone(f * 2, 0.04, 0.8, 'sine', t + 0.1, 0.7);
+  }
+
+  // ── Enemy ────────────────────────────────────────────────
+
+  playEnemyAlert(type = 'listener') {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    switch (type) {
+      case 'listener':
+        this._playTone(300, 0.14, 0.4, 'triangle', t, 0.3);
+        break;
+      case 'stalker':
+        this._playNoise(0.1, 0.2, t, 0.3);
+        this._playTone(250, 0.1, 0.3, 'sawtooth', t + 0.05, 0.25);
+        break;
+      case 'screamer':
+        // Off-key opera note
+        this._playTone(587, 0.25, 1.2, 'sawtooth', t, 0.8);
+        this._playTone(594, 0.15, 1.0, 'sawtooth', t + 0.05, 0.6);
+        break;
+    }
+  }
+
+  playEnemyNear() {
+    if (!this._ready) return;
+    this._playTone(180, 0.06, 0.4, 'sine', this._ctx.currentTime, 0.3);
+  }
+
+  // ── Comedy ───────────────────────────────────────────────
+
+  playRubberDuck() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playTone(700, 0.25, 0.3, 'sawtooth', t, 0.2);
+    this._playTone(650, 0.2, 0.4, 'sawtooth', t + 0.1, 0.25);
+  }
+
+  playCatMeow() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playChirp(500, 650, 0.2, t);
+    this._playChirp(650, 420, 0.15, t + 0.2);
+  }
+
+  // ── UI Sounds ────────────────────────────────────────────
+
+  playMenuSelect() {
+    if (!this._ready) return;
+    this._playTone(660, 0.08, 0.1, 'sine', this._ctx.currentTime, 0.08);
+  }
+
+  playMenuConfirm() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    this._playTone(440, 0.1, 0.1, 'sine', t, 0.08);
+    this._playTone(660, 0.1, 0.1, 'sine', t + 0.1, 0.08);
+  }
+
+  playFloorClear() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+    [523, 659, 784, 1047].forEach((f, i) => {
+      this._playTone(f, 0.15, 0.4, 'sine', t + i * 0.12, 0.3);
+    });
+  }
+
+  // ── Ambient ──────────────────────────────────────────────
+
+  _startAmbient() {
+    this._playAmbientLoop();
+  }
+
+  _playAmbientLoop() {
+    if (!this._ready) return;
+    const t = this._ctx.currentTime;
+
+    // Low rumble
+    const bufLen = this._ctx.sampleRate * 2;
+    const buf    = this._ctx.createBuffer(1, bufLen, this._ctx.sampleRate);
+    const data   = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.015;
+    }
+
+    const src = this._ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop   = true;
+
+    const filter = this._ctx.createBiquadFilter();
+    filter.type            = 'lowpass';
+    filter.frequency.value = 80;
+
+    const gain = this._ctx.createGain();
+    gain.gain.value = 0.6;
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this._ambGain);
+    src.start(t);
+
+    this._ambientNodes.push({ src, gain });
+
+    // Schedule drip sounds
+    this._scheduleDrips();
+  }
+
+  _scheduleDrips() {
+    if (!this._ready) return;
+    const schedule = () => {
+      if (!this._ready) return;
+      const delay = 3000 + Math.random() * 8000;
+      setTimeout(() => {
+        if (!this._ready) return;
+        const t = this._ctx.currentTime;
+        const f = 400 + Math.random() * 600;
+        this._playTone(f, 0.04, 0.3, 'sine', t, 0.4, this._ambGain);
+        schedule();
+      }, delay);
+    };
+    schedule();
+  }
+
+  // ── Settings ─────────────────────────────────────────────
+
+  setMasterVolume(v) {
+    this.masterVolume = Math.max(0, Math.min(1, v));
+    this._applyVolumes();
+    this._saveSettings();
+  }
+
+  setSfxVolume(v) {
+    this.sfxVolume = Math.max(0, Math.min(1, v));
+    this._applyVolumes();
+    this._saveSettings();
+  }
+
+  setAmbientVolume(v) {
+    this.ambientVolume = Math.max(0, Math.min(1, v));
+    this._applyVolumes();
+    this._saveSettings();
+  }
+
+  mute() {
+    this._muted = true;
+    this._applyVolumes();
+  }
+
+  unmute() {
+    this._muted = false;
+    this._applyVolumes();
+  }
+
+  toggleMute() {
+    this._muted ? this.unmute() : this.mute();
+    return this._muted;
+  }
+
+  get isMuted() { return this._muted; }
+
+  _loadSettings() {
+    try {
+      const s = JSON.parse(localStorage.getItem('echoDungeon_audio') || '{}');
+      if (typeof s.master  === 'number') this.masterVolume  = s.master;
+      if (typeof s.sfx     === 'number') this.sfxVolume     = s.sfx;
+      if (typeof s.ambient === 'number') this.ambientVolume = s.ambient;
+      if (typeof s.muted   === 'boolean') this._muted = s.muted;
+    } catch {}
+  }
+
+  _saveSettings() {
+    try {
+      localStorage.setItem('echoDungeon_audio', JSON.stringify({
+        master:  this.masterVolume,
+        sfx:     this.sfxVolume,
+        ambient: this.ambientVolume,
+        muted:   this._muted,
+      }));
+    } catch {}
+  }
+
+  // ── Low-level helpers ────────────────────────────────────
+
+  _playTone(freq, gainVal, duration, type, startTime, fadeTime = 0.1, destination = null) {
+    if (!this._ctx) return null;
+    try {
+      const osc  = this._ctx.createOscillator();
+      const gain = this._ctx.createGain();
+
+      osc.type            = type;
+      osc.frequency.value = freq;
+
+      gain.gain.setValueAtTime(gainVal, startTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      osc.connect(gain);
+      gain.connect(destination || this._sfxGain);
+
+      osc.start(startTime);
+      osc.stop(startTime + duration + 0.05);
+
+      osc.onended = () => { try { gain.disconnect(); } catch {} };
+      return { osc, gain };
+    } catch { return null; }
+  }
+
+  _playChirp(freqStart, freqEnd, gainVal, startTime, destination = null) {
+    if (!this._ctx) return;
+    try {
+      const osc  = this._ctx.createOscillator();
+      const gain = this._ctx.createGain();
+      const dur  = 0.15;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqStart, startTime);
+      osc.frequency.linearRampToValueAtTime(freqEnd, startTime + dur);
+
+      gain.gain.setValueAtTime(gainVal, startTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+      osc.connect(gain);
+      gain.connect(destination || this._sfxGain);
+
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.05);
+    } catch {}
+  }
+
+  _playNoise(gainVal, duration, startTime, fadeTime = 0.2, destination = null) {
+    if (!this._ctx) return;
+    try {
+      const bufLen = Math.floor(this._ctx.sampleRate * duration);
+      const buf    = this._ctx.createBuffer(1, bufLen, this._ctx.sampleRate);
+      const data   = buf.getChannelData(0);
+      for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+
+      const src   = this._ctx.createBufferSource();
+      const filter = this._ctx.createBiquadFilter();
+      const gain  = this._ctx.createGain();
+
+      filter.type = 'bandpass';
+      filter.frequency.value = 300 + Math.random() * 400;
+      filter.Q.value = 0.5;
+
+      src.buffer = buf;
+      gain.gain.setValueAtTime(gainVal, startTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(destination || this._sfxGain);
+
+      src.start(startTime);
+      src.stop(startTime + duration + 0.05);
+    } catch {}
+  }
+}
