@@ -82,6 +82,35 @@ export class ParticleSystem {
     });
   }
 
+  /** Rock impact: chunks + a dust cloud */
+  emitRubble(x, y) {
+    this._burst(x, y, 9, {
+      type: 'trail', color: 'rgba(122,108,92,0.9)',
+      speedMin: 25, speedMax: 75,
+      lifeMin: 250, lifeMax: 650,
+      sizeMin: 1, sizeMax: 3,
+      gravity: 60, drag: 0.9,
+    });
+    this._burst(x, y, 7, {
+      type: 'trail', color: 'rgba(140,130,118,0.45)',
+      speedMin: 6, speedMax: 26,
+      lifeMin: 500, lifeMax: 1200,
+      sizeMin: 2, sizeMax: 4,
+      gravity: -6, drag: 0.95,
+    });
+  }
+
+  /** Grit trickling from the ceiling */
+  emitFallingGrit(x, y) {
+    this._burst(x, y, 2, {
+      type: 'trail', color: 'rgba(150,138,120,0.75)',
+      speedMin: 2, speedMax: 8,
+      lifeMin: 350, lifeMax: 700,
+      sizeMin: 1, sizeMax: 1,
+      gravity: 110, drag: 0.99,
+    });
+  }
+
   emitCrystal(x, y) {
     this._burst(x, y, 10, {
       type: 'spark', color: '#8A68C7',

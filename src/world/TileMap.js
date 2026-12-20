@@ -40,7 +40,8 @@ function shade(hex, amt) {
 
 function isFloorLike(t) {
   return t === TILE.FLOOR || t === TILE.ENTRY || t === TILE.EXIT || t === TILE.KEY ||
-         t === TILE.CRYSTAL || t === TILE.SWITCH || t === TILE.CHEST || t === TILE.WATER;
+         t === TILE.CRYSTAL || t === TILE.SWITCH || t === TILE.CHEST || t === TILE.WATER ||
+         t === TILE.KEY_PART || t === TILE.GEM;
 }
 
 /** Build a 16px tile atlas: [floor0..3, wallFace, wallTop, door, entry] */
@@ -214,53 +215,106 @@ export class TileMap {
   render(ctx, camera, fog) {
     const camX = Math.floor(camera.x);
     const camY = Math.floor(camera.y);
+    const viewW = camera.viewW || CONFIG.INTERNAL_WIDTH;
+    const viewH = camera.viewH || CONFIG.INTERNAL_HEIGHT;
     const x0 = Math.max(0, Math.floor(camX / TS) - 1);
     const y0 = Math.max(0, Math.floor(camY / TS) - 1);
-    const x1 = Math.min(this.w - 1, x0 + Math.ceil(CONFIG.INTERNAL_WIDTH / TS) + 2);
-    const y1 = Math.min(this.h - 1, y0 + Math.ceil(CONFIG.INTERNAL_HEIGHT / TS) + 2);
+    const x1 = Math.min(this.w - 1, x0 + Math.ceil(viewW / TS) + 2);
+    const y1 = Math.min(this.h - 1, y0 + Math.ceil(viewH / TS) + 2);
     const tiles = this.dungeon.tiles;
     const rgb = this.sonarRGB;
 
+    // Pass 1: tiles at full strength (darkness comes from the lightmap)
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
         const i = ty * this.w + tx;
         if (this.mem[i] === UNSEEN) continue;
+        const lit  = fog.lightLevel(i) > 0.02;
+        const get  = lit ? this._getReal : this._getMem;
+        const tile = lit ? tiles[ty][tx] : this.mem[i];
+        this._drawTile(ctx, tile, tx, ty, tx * TS, ty * TS, get);
+      }
+    }
 
-        const light = fog.lightLevel(i);
-        const lit   = light > 0.02;
-        const get   = lit ? this._getReal : this._getMem;
-        const tile  = lit ? tiles[ty][tx] : this.mem[i];
-        const px = tx * TS, py = ty * TS;
+    // Pass 2: smooth lightmap — one pixel per tile, bilinear-scaled x16
+    this._renderLightmap(ctx, fog, x0, y0, x1, y1);
 
-        ctx.globalAlpha = lit ? 0.4 + 0.6 * light : 0.26;
-        this._drawTile(ctx, tile, tx, ty, px, py, get);
-
-        // Sonar echo tint + glowing wall edges
+    // Pass 3: glows that sit on top of the darkness
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const i = ty * this.w + tx;
+        if (this.mem[i] === UNSEEN) continue;
         const s = fog.sonarLevel(i);
-        if (s > 0 && fog.lantern[i] < 0.5) {
-          ctx.globalAlpha = 1;
-          if (tile === TILE.WALL) {
-            const a = (0.25 + 0.6 * s).toFixed(2);
-            ctx.fillStyle = `rgba(${rgb},${a})`;
-            if (isFloorLike(get(tx, ty + 1)) || get(tx, ty + 1) === TILE.DOOR) ctx.fillRect(px, py + TS - 1, TS, 1);
-            if (isFloorLike(get(tx, ty - 1)) || get(tx, ty - 1) === TILE.DOOR) ctx.fillRect(px, py, TS, 1);
-            if (isFloorLike(get(tx + 1, ty)) || get(tx + 1, ty) === TILE.DOOR) ctx.fillRect(px + TS - 1, py, 1, TS);
-            if (isFloorLike(get(tx - 1, ty)) || get(tx - 1, ty) === TILE.DOOR) ctx.fillRect(px, py, 1, TS);
-          } else {
-            ctx.fillStyle = `rgba(${rgb},${(0.035 * s).toFixed(3)})`;
-            ctx.fillRect(px, py, TS, TS);
-          }
-        }
-        // Warm lantern light
-        const l = fog.lantern[i];
-        if (l > 0) {
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = `rgba(255,196,120,${(0.10 * l).toFixed(3)})`;
+        if (s <= 0 || fog.lantern[i] >= 0.5) continue;
+        const lit  = fog.lightLevel(i) > 0.02;
+        const get  = lit ? this._getReal : this._getMem;
+        const tile = lit ? tiles[ty][tx] : this.mem[i];
+        const px = tx * TS, py = ty * TS;
+        if (tile === TILE.WALL) {
+          const a = (0.25 + 0.6 * s).toFixed(2);
+          ctx.fillStyle = `rgba(${rgb},${a})`;
+          if (isFloorLike(get(tx, ty + 1)) || get(tx, ty + 1) === TILE.DOOR) ctx.fillRect(px, py + TS - 1, TS, 1);
+          if (isFloorLike(get(tx, ty - 1)) || get(tx, ty - 1) === TILE.DOOR) ctx.fillRect(px, py, TS, 1);
+          if (isFloorLike(get(tx + 1, ty)) || get(tx + 1, ty) === TILE.DOOR) ctx.fillRect(px + TS - 1, py, 1, TS);
+          if (isFloorLike(get(tx - 1, ty)) || get(tx - 1, ty) === TILE.DOOR) ctx.fillRect(px, py, 1, TS);
+        } else {
+          ctx.fillStyle = `rgba(${rgb},${(0.035 * s).toFixed(3)})`;
           ctx.fillRect(px, py, TS, TS);
         }
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** Darkness per tile, drawn as a tiny image scaled up with smoothing */
+  _renderLightmap(ctx, fog, x0, y0, x1, y1) {
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w <= 0 || h <= 0) return;
+    if (!this._lm || this._lm.width !== w || this._lm.height !== h) {
+      this._lm = document.createElement('canvas');
+      this._lm.width = w; this._lm.height = h;
+      this._lmCtx = this._lm.getContext('2d');
+      this._lmData = this._lmCtx.createImageData(w, h);
+      this._lw = document.createElement('canvas');
+      this._lw.width = w; this._lw.height = h;
+      this._lwCtx = this._lw.getContext('2d');
+      this._lwData = this._lwCtx.createImageData(w, h);
+    }
+    const d = this._lmData.data;
+    const wd = this._lwData.data;
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const i = ty * this.w + tx;
+        const o = ((ty - y0) * w + (tx - x0)) * 4;
+        let dark;
+        if (this.mem[i] === UNSEEN) dark = 1;
+        else {
+          // The lantern is the brightest light there is; sonar is a cold half-light
+          const lan = Math.min(1, (fog.lantern[i] || 0) * 2);
+          const light = Math.max(lan, fog.sonarLevel(i) * 0.6);
+          dark = light > 0.02 ? 0.62 * (1 - light) : 0.76;
+        }
+        d[o]     = 9;
+        d[o + 1] = 11;
+        d[o + 2] = 18;
+        d[o + 3] = Math.round(dark * 255);
+        // Warm additive lantern light
+        const l = this.mem[i] === UNSEEN ? 0 : (fog.lantern[i] || 0);
+        wd[o] = 255; wd[o + 1] = 186; wd[o + 2] = 110;
+        wd[o + 3] = Math.round(Math.min(1, l * 1.3) * 0.16 * 255);
+      }
+    }
+    this._lmCtx.putImageData(this._lmData, 0, 0);
+    this._lwCtx.putImageData(this._lwData, 0, 0);
+    const prev = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this._lm, 0, 0, w, h, x0 * TS, y0 * TS, w * TS, h * TS);
+    const op = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(this._lw, 0, 0, w, h, x0 * TS, y0 * TS, w * TS, h * TS);
+    ctx.globalCompositeOperation = op;
+    ctx.imageSmoothingEnabled = prev;
   }
 
   _drawTile(ctx, tile, tx, ty, px, py, get) {
@@ -317,6 +371,8 @@ export class TileMap {
       case TILE.EXIT:    this._renderExit(ctx, px, py); break;
       case TILE.KEY:     this._renderKey(ctx, px + TS / 2, py + TS / 2); break;
       case TILE.CRYSTAL: this._renderCrystal(ctx, px + TS / 2, py + TS / 2); break;
+      case TILE.KEY_PART: this._renderKeyPart(ctx, px + TS / 2, py + TS / 2, tx, ty); break;
+      case TILE.GEM:     this._renderGem(ctx, px + TS / 2, py + TS / 2); break;
     }
   }
 
@@ -373,6 +429,7 @@ export class TileMap {
   }
 
   _renderExit(ctx, px, py) {
+    if (this.gateMode) { this._renderGate(ctx, px, py); return; }
     const t = this._animTime / 1000;
     const pulse = 0.5 + 0.5 * Math.sin(t * 3);
     // Stairwell
@@ -404,6 +461,63 @@ export class TileMap {
     ctx.fillRect(cx + 4, cy + 1, 1, 2);
     ctx.fillStyle = '#FFF2B0';
     ctx.fillRect(cx - 5, cy - 2, 1, 1);
+  }
+
+  /** A broken shard of key: jagged ends, gold, faint hum */
+  _renderKeyPart(ctx, cx, cy, tx, ty) {
+    const bob = Math.round(Math.sin(this._animTime / 230 + tx));
+    cy += bob;
+    const g = 0.14 + 0.08 * Math.sin(this._animTime / 180 + ty);
+    ctx.fillStyle = `rgba(245,200,66,${g.toFixed(2)})`;
+    ctx.fillRect(cx - 6, cy - 5, 12, 10);
+    ctx.fillStyle = '#B8862B'; ctx.fillRect(cx - 4, cy - 1, 8, 3);
+    ctx.fillStyle = '#F5C842'; ctx.fillRect(cx - 4, cy - 1, 8, 2);
+    // jagged broken ends
+    ctx.fillStyle = '#F5C842';
+    ctx.fillRect(cx - 5, cy - 2, 1, 1); ctx.fillRect(cx - 5, cy + 1, 1, 1);
+    ctx.fillRect(cx + 4, cy - 2, 1, 2); ctx.fillRect(cx + 5, cy, 1, 1);
+    ctx.fillStyle = '#FFF2B0'; ctx.fillRect(cx - 3, cy - 1, 3, 1);
+    ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(cx - 4, cy + 3, 8, 1);
+  }
+
+  /** The optional gem — ruby or emerald, sparkling */
+  _renderGem(ctx, cx, cy) {
+    const ruby = this.gemKind !== 'emerald';
+    const [dark, mid, light] = ruby ? ['#7A0E22', '#D2233F', '#FF8FA0'] : ['#0B5C3A', '#1FB86E', '#9CFFCB'];
+    const t = this._animTime;
+    const glow = 0.18 + 0.1 * Math.sin(t / 260);
+    ctx.fillStyle = ruby ? `rgba(230,40,70,${glow.toFixed(2)})` : `rgba(40,220,130,${glow.toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fill();
+    // faceted diamond shape
+    ctx.fillStyle = dark;
+    ctx.fillRect(cx - 4, cy - 1, 8, 2); ctx.fillRect(cx - 3, cy + 1, 6, 1);
+    ctx.fillRect(cx - 2, cy + 2, 4, 1); ctx.fillRect(cx - 1, cy + 3, 2, 1);
+    ctx.fillStyle = mid;
+    ctx.fillRect(cx - 3, cy - 3, 6, 2); ctx.fillRect(cx - 4, cy - 1, 4, 2); ctx.fillRect(cx - 2, cy + 1, 3, 1);
+    ctx.fillStyle = light;
+    ctx.fillRect(cx - 2, cy - 3, 2, 1); ctx.fillRect(cx - 3, cy - 1, 1, 1);
+    // sparkle
+    const sp = Math.floor(t / 140) % 12;
+    if (sp < 3) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(cx + 2, cy - 5, 1, 3); ctx.fillRect(cx + 1, cy - 4, 3, 1);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(cx - 3, cy + 5, 6, 1);
+  }
+
+  /** The last door: a carved stone mouth that waits for a name */
+  _renderGate(ctx, px, py) {
+    const t = this._animTime / 1000;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 2);
+    ctx.fillStyle = '#2A2230'; ctx.fillRect(px, py, TS, TS);
+    ctx.fillStyle = '#3B3044'; ctx.fillRect(px + 1, py + 1, TS - 2, 2);
+    ctx.fillStyle = '#05070B'; ctx.fillRect(px + 4, py + 5, 8, 9);
+    ctx.fillRect(px + 5, py + 4, 6, 1);
+    ctx.fillStyle = `rgba(245,200,66,${(0.4 + pulse * 0.5).toFixed(2)})`;
+    ctx.fillRect(px + 7, py + 8, 2, 2);
+    ctx.strokeStyle = `rgba(245,200,66,${(0.3 + pulse * 0.4).toFixed(2)})`;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px + 0.5, py + 0.5, TS - 1, TS - 1);
   }
 
   _renderCrystal(ctx, cx, cy) {

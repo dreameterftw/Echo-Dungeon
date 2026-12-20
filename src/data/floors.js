@@ -18,6 +18,8 @@ export const FLOORS = [
     enemies:  { listener: 3 },
     crystals: 1,
     features: { tutorial: true },
+    timeLimit: 240,
+    zoom: 1.0,
     lanternMult: 1.1,
   },
   {
@@ -34,6 +36,8 @@ export const FLOORS = [
     enemies:  { listener: 3, skitter: 1, mimic: 1 },
     crystals: 4,
     features: { crystalsResonate: true, misleadingEchoes: true },
+    timeLimit: 220,
+    zoom: 1.08,
     lanternMult: 1.0,
   },
   {
@@ -42,7 +46,7 @@ export const FLOORS = [
     switches: 2,
     name: 'The Shifting Maze',
     subtitle: 'Floor 3',
-    objective: 'Find the key. Do not trust your memory.',
+    objective: 'Find 3 key fragments, forge the key. Do not trust your memory.',
     challenge: 'Walls move. Your remembered map will lie to you.',
     palette: {
       floor: '#0F1A18', floorDark: '#0A1311', floorLight: '#152320',
@@ -51,6 +55,10 @@ export const FLOORS = [
     enemies:  { listener: 2, stalker: 2, skitter: 1, mimic: 1 },
     crystals: 2,
     features: { crystalsResonate: true, shiftingWalls: true },
+    shifting: { segments: 12, interval: 6000 },
+    keyParts: 3,
+    timeLimit: 210,
+    zoom: 1.16,
     lanternMult: 1.0,
   },
   {
@@ -58,7 +66,7 @@ export const FLOORS = [
     chests: 2,
     name: 'The Silent Depths',
     subtitle: 'Floor 4',
-    objective: 'Find the key. Sound dies in the dead zones.',
+    objective: 'Find 4 key fragments. Sound dies in the dead zones.',
     challenge: 'Dead zones swallow sonar. Screamers raise the alarm.',
     palette: {
       floor: '#0E1116', floorDark: '#090B0F', floorLight: '#13171E',
@@ -66,7 +74,11 @@ export const FLOORS = [
     },
     enemies:  { listener: 2, stalker: 1, screamer: 2, warden: 1, skitter: 1, mimic: 1 },
     crystals: 2,
-    features: { crystalsResonate: true, deadZones: 4 },
+    features: { crystalsResonate: true, deadZones: 4, shiftingWalls: true },
+    shifting: { segments: 10, interval: 7500 },
+    keyParts: 4,
+    timeLimit: 200,
+    zoom: 1.24,
     lanternMult: 0.9,
   },
   {
@@ -74,7 +86,7 @@ export const FLOORS = [
     chests: 1,
     name: 'The Resonance Chamber',
     subtitle: 'Floor 5',
-    objective: 'Reach the chamber. Silence The Resonance with its own crystals.',
+    objective: 'Forge the 5-part key, enter the chamber, silence The Resonance.',
     challenge: 'It copies every sound you make.',
     palette: {
       floor: '#18101A', floorDark: '#100A12', floorLight: '#211624',
@@ -82,7 +94,11 @@ export const FLOORS = [
     },
     enemies:  { listener: 2, stalker: 1, warden: 1, skitter: 1, mimic: 1 },
     crystals: 0,
-    features: { crystalsResonate: true, boss: true, misleadingEchoes: true },
+    features: { crystalsResonate: true, boss: true, misleadingEchoes: true, shiftingWalls: true },
+    shifting: { segments: 10, interval: 8000 },
+    keyParts: 5,
+    timeLimit: 260,
+    zoom: 1.3,
     lanternMult: 0.95,
   },
 ];

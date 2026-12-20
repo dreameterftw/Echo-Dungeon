@@ -8,7 +8,10 @@
 import { CONFIG } from '../config.js';
 
 // Sources that are not the player's fault (excluded from the run's noise total)
-const ENVIRONMENT_SOURCES = new Set(['boss_echo', 'screamer', 'misleading']);
+const ENVIRONMENT_SOURCES = new Set(['boss_echo', 'screamer', 'misleading', 'collapse', 'gem']);
+// Sources that come from the player's own body (amplified while carrying the gem)
+const PLAYER_SOURCES = new Set(['footstep', 'pulse_whisper', 'pulse_normal', 'pulse_scream',
+  'door', 'chest', 'lever', 'forge', 'gate', 'gem', 'pickup']);
 const SOURCE_WEIGHT = { footstep: 0.1 };
 
 export class NoiseSystem {
@@ -17,6 +20,8 @@ export class NoiseSystem {
     this._totalNoise = 0;
     this._noiseLevel = 0;
     this._nextId     = 1;
+    /** Hearing-range multiplier for player-made sounds (the gem raises it) */
+    this.playerNoiseMult = 1;
   }
 
   /**
@@ -27,7 +32,8 @@ export class NoiseSystem {
   emitNoise(x, y, intensity, source = 'unknown') {
     if (intensity <= 0) return null;
     const maxAge = 1500 + intensity * 2500;
-    const ev = { x, y, intensity, source, age: 0, maxAge, id: this._nextId++ };
+    const rangeMult = PLAYER_SOURCES.has(source) ? this.playerNoiseMult : 1;
+    const ev = { x, y, intensity, source, age: 0, maxAge, id: this._nextId++, rangeMult };
     this._events.push(ev);
     if (!ENVIRONMENT_SOURCES.has(source)) {
       this._totalNoise += intensity * (SOURCE_WEIGHT[source] ?? 1);
@@ -52,7 +58,7 @@ export class NoiseSystem {
 
   /** Is event audible from (wx,wy) for a creature with hearing radius `hearRadius`? */
   _audible(e, wx, wy, hearRadius) {
-    const range = e.intensity * CONFIG.NOISE_RANGE * (hearRadius / 200);
+    const range = e.intensity * CONFIG.NOISE_RANGE * (hearRadius / 200) * (e.rangeMult || 1);
     const dx = e.x - wx, dy = e.y - wy;
     return dx * dx + dy * dy <= range * range;
   }

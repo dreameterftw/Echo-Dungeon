@@ -40,6 +40,34 @@ export class LightingSystem {
     return Math.max(0.45, wobble - this._dip);
   }
 
+  /** Dust motes drifting through the lantern light (world space) */
+  renderMotes(ctx, player, timeMs) {
+    if (this.reducedEffects) return;
+    if (!this._motes) {
+      this._motes = [];
+      for (let i = 0; i < 18; i++) {
+        this._motes.push({ ox: (Math.random() - 0.5) * 90, oy: (Math.random() - 0.5) * 90,
+          sp: 0.004 + Math.random() * 0.01, ph: Math.random() * 1000 });
+      }
+    }
+    const R = this.currentRadius;
+    const t = timeMs;
+    for (const m of this._motes) {
+      // Slow wandering orbit around a fixed point relative to the world grid
+      const wx = Math.floor(player.x / 96) * 96 + m.ox * 1.1 + Math.sin(t * m.sp * 0.1 + m.ph) * 14;
+      const wy = Math.floor(player.y / 96) * 96 + m.oy * 1.1 + ((t * m.sp * 2 + m.ph) % 120) - 60;
+      // Wrap motes into a box around the player
+      const x = player.x + ((((wx - player.x) % 96) + 144) % 96) - 48;
+      const y = player.y + ((((wy - player.y) % 96) + 144) % 96) - 48;
+      const d = Math.hypot(x - player.x, y - player.y);
+      if (d > R) continue;
+      const a = (1 - d / R) * (0.35 + 0.25 * Math.sin(t / 300 + m.ph));
+      if (a <= 0.02) continue;
+      ctx.fillStyle = `rgba(255,220,160,${a.toFixed(2)})`;
+      ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+    }
+  }
+
   /** Screen-space glow + soft falloff. Call after the world is drawn. */
   renderDarkness(ctx, player, camera, canvasW, canvasH) {
     const radius = this.currentRadius;

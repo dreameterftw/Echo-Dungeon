@@ -12,6 +12,9 @@ import { VictoryScreen } from './VictoryScreen.js';
 import { SettingsMenu }  from './SettingsMenu.js';
 import { HowToPlay, Records, Credits } from './InfoScreens.js';
 import { FloorCard }     from './FloorCard.js';
+import { Cutscene }      from './Cutscene.js';
+import { KeyForge }      from './KeyForge.js';
+import { NameGate }      from './NameGate.js';
 
 export class UIManager {
   constructor(appRoot, game) {
@@ -30,6 +33,9 @@ export class UIManager {
       records:       new Records(this.root, game),
       credits:       new Credits(this.root, game),
       floorCard:     new FloorCard(this.root, game),
+      cutscene:      new Cutscene(this.root, game),
+      keyForge:      new KeyForge(this.root, game),
+      nameGate:      new NameGate(this.root, game),
     };
     this.current = null;
 

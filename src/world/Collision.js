@@ -82,7 +82,8 @@ export class Collision {
         const ty = cy + dy;
         const tile = this.dungeon.getTile(tx, ty);
         if (tile === TILE.EXIT || tile === TILE.DOOR || tile === TILE.KEY ||
-            tile === TILE.CRYSTAL || tile === TILE.CHEST || tile === TILE.SWITCH) {
+            tile === TILE.CRYSTAL || tile === TILE.CHEST || tile === TILE.SWITCH ||
+            tile === TILE.KEY_PART || tile === TILE.GEM) {
           const tileCx = (tx + 0.5) * TS;
           const tileCy = (ty + 0.5) * TS;
           const dist = Math.hypot(wx - tileCx, wy - tileCy);

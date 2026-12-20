@@ -32,6 +32,8 @@ import { LightingSystem }           from './systems/LightingSystem.js';
 import { ParticleSystem }           from './systems/ParticleSystem.js';
 import { StorySystem }              from './systems/StorySystem.js';
 import { ScoreSystem }              from './systems/ScoreSystem.js';
+import { CollapseSystem }           from './systems/CollapseSystem.js';
+import { EDGE_SHAPES }              from './ui/KeyForge.js';
 import { FLOORS }                   from './data/floors.js';
 import { STORY }                    from './data/story.js';
 import { getDailySeed, todayKey }   from './data/dailySeed.js';
@@ -73,6 +75,10 @@ export class Game {
     this.crystals  = [];
     this.boss      = null;
 
+    this.hasGem     = false;
+    this.gemKind    = 'ruby';
+    this.keyParts   = { total: 0, found: 0 };
+    this.collapse   = null;
     this.timeMs     = 0;   // game time, advances only while playing
     this.runTimeMs  = 0;
     this.dangerLevel = 0;
@@ -125,6 +131,12 @@ export class Game {
     this.ui.show('mainMenu');
   }
 
+  /** Play: intro story first, then class select */
+  openStory(opts) {
+    this.state.transition(GAME_STATE.MENU);
+    this.ui.show('cutscene', { onDone: () => this.openClassSelect(opts) });
+  }
+
   openClassSelect(opts) {
     this.state.transition(GAME_STATE.CLASS_SELECT);
     this.ui.show('classSelect', opts);
@@ -144,6 +156,8 @@ export class Game {
     this.score.startRun(selectedClass, { seed, daily });
     this.runTimeMs = 0;
     this._carry = null;
+    this.hasGem = false;
+    this.gemKind = (seed >>> 3) & 1 ? 'emerald' : 'ruby';
     this._comedy = { screamTimes: [], pulseTimes: [], sleptWall: false, nicePing: false, fakeScare: false };
     this._showFloorCard();
   }
@@ -154,6 +168,8 @@ export class Game {
 
   restartFloor() {
     this._carry = this._floorSnapshot ? { ...this._floorSnapshot } : null;
+    this.hasGem = !!this._carry?.hasGem;
+    this.score.setGem(this.hasGem ? this.gemKind : null);
     this._loadFloor();
     this._beginFloor();
   }
@@ -175,9 +191,34 @@ export class Game {
     this.audio.resume();
   }
 
+  /** Modal puzzle screens freeze the game (state PAUSED) */
+  _openOverlay(name, data) {
+    this.state.transition(GAME_STATE.PAUSED);
+    this.input.reset();
+    this._setMobileControls(false);
+    this.ui.show(name, data);
+  }
+
+  _closeOverlay() {
+    this.ui.hideAll();
+    this.input.reset();
+    if (this.state.is(GAME_STATE.PAUSED)) this.state.transition(GAME_STATE.PLAYING);
+    this._setMobileControls(true);
+    this.audio.resume();
+  }
+
   _setMobileControls(on) {
     this._mobileControls?.classList.toggle('hidden', !(on && this.isTouchDevice));
     document.body.classList.toggle('touch-ui', this.isTouchDevice);
+  }
+
+  /** Between floors: a flash of Lena that the dungeon is already eating */
+  _showMemory(memory, onDone) {
+    this.state.transition(GAME_STATE.FLOOR_TRANSITION);
+    this.ui.hud.hide();
+    this._setMobileControls(false);
+    this.input.reset();
+    this.ui.show('cutscene', { scenes: [memory], onDone });
   }
 
   _showFloorCard() {
@@ -211,7 +252,10 @@ export class Game {
     if (this._runOpts?.demo && this.floors.currentFloor === 0) features.shiftingWalls = true;
     this._features = features;
 
-    const { dungeon, tileMap } = this.floors.generateFloor();
+    const gemHere = !this.hasGem && this.floors.currentFloor === this.floors.gemFloor;
+    const { dungeon, tileMap } = this.floors.generateFloor({ gem: gemHere });
+    tileMap.gemKind = this.gemKind;
+    this.camera.setZoom(data.zoom || 1);
     this._dungeon  = dungeon;
     this.tileMap   = tileMap;
     this.fog       = new FogOfWar(tileMap);
@@ -233,8 +277,11 @@ export class Game {
     if (this._carry) {
       this.player.health = Math.min(this.player.maxHealth, this._carry.health);
       this.player.stonesRemaining = this._carry.stones + 1;   // one stone found on the stairs
+      this.hasGem = !!this._carry.hasGem;
     }
-    this._floorSnapshot = { health: this.player.health, stones: this.player.stonesRemaining };
+    this._floorSnapshot = { health: this.player.health, stones: this.player.stonesRemaining, hasGem: this.hasGem };
+    this.noiseSystem.playerNoiseMult = this.hasGem ? 1.5 : 1;
+    this._gemHumT = 4000;
     this._lastHealth = this.player.health;
 
     // Enemies
@@ -243,6 +290,19 @@ export class Game {
     this.notes  = dungeon.entities.filter(e => e.type === 'note').map(n => ({ ...n, collected: false }));
     this.doorOpened = false;
     this.requiresKeyAtExit = dungeon.findTiles(TILE.DOOR).length === 0;
+    this.gateRaised = false;
+    this._gateFails = 0;
+    this._gateOpened = false;
+    this.tileMap.gateMode = false;
+
+    // Key fragments (deeper floors): random edge shapes for the forge puzzle
+    const parts = dungeon.findTiles(TILE.KEY_PART).length;
+    this.keyParts = { total: parts, found: 0 };
+    if (parts > 1) {
+      const names = Object.keys(EDGE_SHAPES).sort(() => Math.random() - 0.5);
+      this._forgeConns = names.slice(0, parts - 1);
+      this._forgeFails = 0;
+    }
 
     // Boss floor: chamber with crystals in its corners
     this.boss = null;
@@ -253,8 +313,20 @@ export class Game {
     }));
 
     // Floor features
+    const sh = data.shifting || {};
     this.shifting = features.shiftingWalls
-      ? new ShiftingWalls(dungeon, { segments: 7, interval: this._runOpts?.demo ? 6000 : 9000 }) : null;
+      ? new ShiftingWalls(dungeon, {
+          segments: sh.segments ?? 10,
+          interval: this._runOpts?.demo ? 6000 : (sh.interval ?? 8000),
+          excludeRooms: this.boss ? [dungeon.exitRoom] : [],
+        }) : null;
+
+    // Time limit: after it runs out the floor starts to collapse
+    this.collapse = new CollapseSystem(this._runOpts?.timeLimit ?? data.timeLimit ?? 240, {
+      onTremor:   (level) => this._onTremor(level),
+      onCollapse: () => this._onCollapseStart(),
+      onImpact:   (x, y, hit) => this._onRockImpact(x, y, hit),
+    });
     this.deadZones = features.deadZones ? this._makeDeadZones(features.deadZones) : [];
     this._setupDeadZones();
     this._wallsFrozenMs = 0;
@@ -289,6 +361,7 @@ export class Game {
     const d = this._dungeon;
     const r = d.exitRoom;
     d.setTile(r.cx, r.cy, TILE.FLOOR);   // no stairs: the way out is through it
+    d.extraTargets = [{ tx: r.cx, ty: r.cy }];   // the chamber must stay reachable when walls shift
     const corners = [
       [r.x + 1, r.y + 1], [r.x + r.w - 2, r.y + 1],
       [r.x + 1, r.y + r.h - 2], [r.x + r.w - 2, r.y + r.h - 2],
@@ -439,10 +512,14 @@ export class Game {
           this.audio.playRumble();
         }
       } else {
-        const changed = this.shifting.update(dt, p, this.enemies);
-        if (changed) this._onWallsShift(changed);
+        this.shifting.speedMult = this.collapse?.collapsing ? 2 : 1;
+        const res = this.shifting.update(dt, p, this.enemies);
+        if (res?.type === 'warn')  this._onWallsWarn(res.segments);
+        if (res?.type === 'shift') this._onWallsShift(res.segments);
       }
     }
+    if (this.collapse && !this._gateOpened) this.collapse.update(dt, this);
+    if (this.hasGem) this._updateGem(dt);
     if (this._features.misleadingEchoes) this._updateMisleadingEchoes(dt);
 
     // Damage feedback
@@ -637,7 +714,7 @@ export class Game {
     }
     if (b.isDefeated && !this._victoryQueued) {
       this._victoryQueued = true;
-      this._later(3200, () => this._victory());
+      this._later(3000, () => this._raiseGate());
     }
   }
 
@@ -735,6 +812,194 @@ export class Game {
     }
   }
 
+  /** ~1s before walls move: rumble, grit and flickering outlines */
+  _onWallsWarn(segments) {
+    this.audio.playTremor(0.45);
+    this.camera.shake(1.5, 800);
+    for (const s of segments) {
+      for (const t of s.tiles) {
+        const x = t.tx * TS + TS / 2, y = t.ty * TS + TS / 2;
+        if (this.fog.isVisibleWorld(x, y) || Math.hypot(x - this.player.x, y - this.player.y) < 120) {
+          this.particles.emitFallingGrit(x, y - 6);
+        }
+      }
+    }
+  }
+
+  // ── Collapse ─────────────────────────────────────────────
+  _onTremor(level) {
+    const msgs = {
+      1: 'The dungeon groans. Under a minute before it gives way.',
+      2: 'Dust pours from the ceiling. 30 seconds!',
+    };
+    this.audio.playTremor(level ? 1 : 0.6);
+    this.camera.shake(level ? 2 + level : 1.5, level ? 1600 : 1000);
+    if (msgs[level]) this.ui.hud.toast(msgs[level], 2600);
+    for (let i = 0; i < (level ? 10 : 4); i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * 100;
+      this.particles.emitFallingGrit(this.player.x + Math.cos(a) * r, this.player.y + Math.sin(a) * r - 10);
+    }
+  }
+
+  _onCollapseStart() {
+    this.audio.playTremor(1.3);
+    this.audio.playRumble();
+    this.camera.shake(6, 2200);
+    this.ui.hud.toast('THE FLOOR IS COLLAPSING. Get out — watch for falling rock.', 3200);
+    this.story.showWallMessage('The ceiling remembers it was never meant to be held up.');
+  }
+
+  _onRockImpact(x, y, hit) {
+    const p = this.player;
+    const d = Math.hypot(x - p.x, y - p.y);
+    this.particles.emitRubble(x, y);
+    this.audio.playRockImpact(Math.max(0.15, 1 - d / 260));
+    this.camera.shake(d < 60 ? 3.5 : 1.5, 260);
+    this.noiseSystem.emitNoise(x, y, 0.35, 'collapse');
+    this.sonarSystem.emitFakeEcho(x, y, this.timeMs, { rgb: '200,170,130', radius: 30, kind: 'impact', sound: false });
+    // Leave rubble behind (cosmetic)
+    const tx = Math.floor(x / TS), ty = Math.floor(y / TS);
+    const idx = ty * this.tileMap.w + tx;
+    if (this._dungeon.getTile(tx, ty) === TILE.FLOOR && !this.tileMap.props.has(idx)) this.tileMap.props.set(idx, 1);
+    if (hit && p.takeDamage(1) !== false) {
+      if (!this._hint.flags.rockHit) {
+        this._hint.flags.rockHit = true;
+        this.ui.hud.toast('Falling rock! Watch for the shadows.', 2200);
+      }
+    }
+  }
+
+  // ── Gem ──────────────────────────────────────────────────
+  _updateGem(dt) {
+    this._gemHumT -= dt;
+    if (this._gemHumT > 0) return;
+    this._gemHumT = 6500 + Math.random() * 2000;
+    const p = this.player;
+    this.noiseSystem.emitNoise(p.x, p.y, 0.16, 'gem');
+    this.audio.playGemHum();
+    this.sonarSystem.emitFakeEcho(p.x, p.y, this.timeMs,
+      { rgb: this.gemKind === 'emerald' ? '40,220,130' : '230,40,70', radius: 28, kind: 'impact', sound: false });
+  }
+
+  _takeGem(tx, ty) {
+    const wx = tx * TS + TS / 2, wy = ty * TS + TS / 2;
+    this._dungeon.setTile(tx, ty, TILE.FLOOR);
+    this.hasGem = true;
+    this.score.setGem(this.gemKind);
+    this.noiseSystem.playerNoiseMult = 1.5;
+    this.noiseSystem.emitNoise(wx, wy, 0.45, 'pickup');
+    this.audio.playPickup();
+    this.audio.playCrystal(1.5);
+    this.particles.emitCrystal(wx, wy);
+    this.camera.shake(2, 300);
+    const name = this.gemKind === 'emerald' ? 'An emerald' : 'A ruby';
+    this.ui.hud.toast(`${name} the size of an eye! It hums — and the dark can hear it now.`, 3600);
+    this._later(3800, () => this.hint('While you carry the gem, creatures hear you from further away. Bring it out for a big bonus.', 5500));
+  }
+
+  // ── Key fragments + forge ────────────────────────────────
+  _takeKeyPart(tx, ty) {
+    const wx = tx * TS + TS / 2, wy = ty * TS + TS / 2;
+    this._dungeon.setTile(tx, ty, TILE.FLOOR);
+    const kp = this.keyParts;
+    kp.found++;
+    this.audio.playPickup();
+    this.particles.emitPickup(wx, wy);
+    this.ui.hud.toast(kp.found >= kp.total
+      ? 'All key fragments found. Join them at the sealed door.'
+      : `Key fragment ${kp.found}/${kp.total}`, 2000);
+  }
+
+  _openForge(doorTx, doorTy) {
+    const n = this.keyParts.total;
+    const conns = this._forgeConns;
+    const pieces = [];
+    for (let i = 0; i < n; i++) {
+      pieces.push({ id: i, left: i === 0 ? 'bow' : conns[i - 1], right: i === n - 1 ? 'teeth' : conns[i] });
+    }
+    // Shuffle (never already solved)
+    do { pieces.sort(() => Math.random() - 0.5); } while (pieces.every((p, i) => p.id === i));
+    this._openOverlay('keyForge', {
+      pieces, total: n,
+      message: this._forgeFails ? 'Last time the pieces would not hold. Match every tab to its notch.' : '',
+      onResult: (ok) => this._onForgeResult(ok, doorTx, doorTy),
+    });
+  }
+
+  _onForgeResult(ok, doorTx, doorTy) {
+    this._closeOverlay();
+    if (ok === null) return;
+    const p = this.player;
+    if (ok) {
+      this.audio.playForge();
+      this.particles.emitCrystal(p.x, p.y);
+      p.pickupKey();
+      if (this.requiresKeyAtExit) { this.ui.hud.toast('The key is whole again.', 2000); return; }
+      p.useKey();
+      this._openDoorsFrom(doorTx, doorTy);
+      this.doorOpened = true;
+      this.audio.playDoorUnlock();
+      this.noiseSystem.emitNoise(doorTx * TS + TS / 2, doorTy * TS + TS / 2, 0.35, 'door');
+      this.ui.hud.toast('The fragments fuse. The seal breaks.', 2000);
+    } else {
+      this._forgeFails++;
+      this.audio.playShriek();
+      this.noiseSystem.emitNoise(p.x, p.y, 0.5, 'forge');
+      this.sonarSystem.emitFakeEcho(p.x, p.y, this.timeMs, { rgb: '227,75,85', radius: 70, kind: 'impact', sound: false });
+      this.camera.shake(4, 450);
+      this.ui.hud.toast('The fragments shriek and spring apart. Wrong order — something heard that.', 2600);
+    }
+  }
+
+  // ── The last door ────────────────────────────────────────
+  _raiseGate() {
+    const d = this._dungeon, r = d.exitRoom;
+    d.setTile(r.cx, r.cy, TILE.EXIT);
+    this.tileMap.gateMode = true;
+    this.gateRaised = true;
+    this.audio.playRumble();
+    this.camera.shake(5, 1400);
+    this.particles.emitDust(r.cx * TS + TS / 2, r.cy * TS + TS / 2);
+    this.sonarSystem.emitEcho(r.cx * TS + TS / 2, r.cy * TS + TS / 2, 160, this.timeMs, 0);
+    this.story.queueMessage({ text: 'Where it fell, a door rises out of the floor. It has a mouth, not a lock.', type: 'wall', timer: 4000 });
+  }
+
+  _openGate() {
+    this._openOverlay('nameGate', {
+      attempts: this._gateFails,
+      onSubmit: (name) => this._onGateName(name),
+    });
+  }
+
+  /** @returns {boolean} true if the name was right */
+  submitGateName(name) {
+    const ok = String(name || '').trim().toLowerCase() === STORY.wife.toLowerCase();
+    return ok;
+  }
+
+  _onGateName(name) {
+    this._closeOverlay();
+    if (name === null) return;
+    const d = this._dungeon, r = d.exitRoom;
+    const gx = r.cx * TS + TS / 2, gy = r.cy * TS + TS / 2;
+    if (this.submitGateName(name)) {
+      this._gateOpened = true;
+      this.audio.playGateOpen();
+      this.camera.shake(4, 2200);
+      this.particles.emitCrystal(gx, gy);
+      this.sonarSystem.emitEcho(gx, gy, 260, this.timeMs, 0);
+      this.ui.hud.toast(`"${STORY.wife}." The stone remembers her name.`, 2600);
+      this._later(2600, () => this._victory());
+    } else {
+      this._gateFails++;
+      this.audio.playShriek();
+      this.noiseSystem.emitNoise(gx, gy, 1.0, 'gate');
+      this.sonarSystem.emitFakeEcho(gx, gy, this.timeMs, { rgb: '227,75,85', radius: 120, kind: 'impact', sound: false });
+      this.camera.shake(6, 600);
+      this.ui.hud.toast(STORY.gate.wrong, 2600);
+    }
+  }
+
   _updateMisleadingEchoes(dt) {
     this._misleadTimer -= dt;
     if (this._misleadTimer > 0) return;
@@ -775,7 +1040,25 @@ export class Game {
         if (this._features.tutorial) this.hint(STORY.tutorial.key, 4000);
         break;
 
+      case TILE.KEY_PART:
+        this._takeKeyPart(it.tx, it.ty);
+        break;
+
+      case TILE.GEM:
+        this._takeGem(it.tx, it.ty);
+        break;
+
       case TILE.DOOR:
+        if (this.keyParts.total > 1 && !p.hasKey) {
+          const kp = this.keyParts;
+          if (kp.found < kp.total) {
+            this.ui.hud.toast(`Sealed. Key fragments ${kp.found}/${kp.total}.`, 1600);
+            this.audio.playMenuSelect();
+          } else {
+            this._openForge(it.tx, it.ty);
+          }
+          break;
+        }
         if (p.useKey()) {
           this._openDoorsFrom(it.tx, it.ty);
           this.doorOpened = true;
@@ -789,7 +1072,13 @@ export class Game {
         break;
 
       case TILE.EXIT:
+        if (this.boss) {
+          if (this.gateRaised && !this._gateOpened) this._openGate();
+          return;
+        }
         if (this.requiresKeyAtExit && !p.hasKey) {
+          const kp = this.keyParts;
+          if (kp.total > 1 && kp.found >= kp.total) { this._openForge(it.tx, it.ty); return; }
           this.ui.hud.toast('The stairs are sealed. Find the key.', 1600);
           return;
         }
@@ -880,8 +1169,16 @@ export class Game {
     if (!it) { this.promptText = ''; return; }
     switch (it.tile) {
       case TILE.KEY:     this.promptText = `[${k}] Take the key`; break;
-      case TILE.DOOR:    this.promptText = this.player.hasKey ? `[${k}] Unlock the door` : 'Locked — needs a key'; break;
-      case TILE.EXIT:    this.promptText = this.boss ? '' : `[${k}] Descend`; break;
+      case TILE.DOOR: {
+        const kp = this.keyParts;
+        if (kp.total > 1 && !this.player.hasKey) {
+          this.promptText = kp.found >= kp.total ? `[${k}] Join the key fragments` : `Sealed — key fragments ${kp.found}/${kp.total}`;
+        } else this.promptText = this.player.hasKey ? `[${k}] Unlock the door` : 'Locked — needs a key';
+        break;
+      }
+      case TILE.EXIT:    this.promptText = this.boss ? (this.gateRaised && !this._gateOpened ? `[${k}] Speak to the last door` : '') : `[${k}] Descend`; break;
+      case TILE.KEY_PART: this.promptText = `[${k}] Take the key fragment`; break;
+      case TILE.GEM:     this.promptText = `[${k}] Take the ${this.gemKind} (it hums — creatures will hear you)`; break;
       case TILE.CRYSTAL: this.promptText = `[${k}] Strike the crystal`; break;
       case TILE.CHEST:   this.promptText = `[${k}] Open the chest (creaks)`; break;
       case TILE.SWITCH:  this.promptText = this.shifting
@@ -899,16 +1196,24 @@ export class Game {
     if (!p) return;
     if (this.boss) {
       const b = this.boss;
-      if (!this.doorOpened) this.objectiveText = p.hasKey ? 'Unlock the chamber door' : 'Find the key to the chamber';
+      if (!this.doorOpened) this.objectiveText = this._keyObjective('the chamber door');
       else if (b._bossState === 'dormant') this.objectiveText = 'Strike a resonance crystal';
-      else if (b.isDefeated) this.objectiveText = '...';
+      else if (b.isDefeated) this.objectiveText = this.gateRaised ? 'The last door: speak her name' : '...';
       else this.objectiveText = `Silence The Resonance · crystals ${this.crystals.filter(c => c.used).length}/3 · cores ${b.health}`;
       return;
     }
     if (this.requiresKeyAtExit) this.objectiveText = p.hasKey ? 'Reach the stairs' : 'Find the key';
     else if (this.doorOpened) this.objectiveText = 'Descend the stairs';
-    else if (p.hasKey) this.objectiveText = 'Find the sealed door';
-    else this.objectiveText = 'Find the key';
+    else this.objectiveText = this._keyObjective('the sealed door');
+  }
+
+  _keyObjective(doorName) {
+    const p = this.player, kp = this.keyParts;
+    if (p.hasKey) return `Unlock ${doorName}`;
+    if (kp.total > 1) {
+      return kp.found >= kp.total ? `Join the fragments at ${doorName}` : `Find key fragments ${kp.found}/${kp.total}`;
+    }
+    return doorName === 'the sealed door' ? 'Find the key' : 'Find the key to the chamber';
   }
 
   // ── Floor end / death / victory ──────────────────────────
@@ -918,8 +1223,12 @@ export class Game {
     this.score.addNoise(noise);
     this.audio.playFloorClear();
     // No free healing between floors — only chests restore health
-    this._carry = { health: this.player.health, stones: this.player.stonesRemaining };
-    if (this.floors.nextFloor()) this._showFloorCard();
+    this._carry = { health: this.player.health, stones: this.player.stonesRemaining, hasGem: this.hasGem };
+    const memory = STORY.memories[this.floors.currentFloor];
+    if (this.floors.nextFloor()) {
+      if (memory) this._showMemory(memory, () => this._showFloorCard());
+      else this._showFloorCard();
+    }
     else this._victory(true);
   }
 
@@ -1096,26 +1405,91 @@ export class Game {
     }
 
     const cam = this.camera;
-    cam.begin(ctx);
-    this.tileMap.render(ctx, cam, this.fog);
-    this._renderDeadZones(ctx);
-    this._renderCrystalStates(ctx);
-    this._renderNotes(ctx);
-    for (const s of this.stones) s.render(ctx);
-    for (const e of this.enemies) e.renderAlways?.(ctx);
-    for (const e of this.enemies) e.render(ctx, this.timeMs);
-    if (this.boss) this.boss.render(ctx, this.timeMs);
-    if (!this.state.is(GAME_STATE.GAME_OVER)) this.player.render(ctx);
-    this.sonarSystem.render(ctx);
-    if (!this.score.settings.reducedEffects) this.particles.render(ctx);
-    cam.end(ctx);
+    const zoom = cam.zoom || 1;
+    const vw = cam.viewW, vh = cam.viewH;
+    const wctx = zoom === 1 ? ctx : this._worldBuffer(vw, vh);
+    if (wctx !== ctx) {
+      wctx.setTransform(1, 0, 0, 1, 0, 0);
+      wctx.imageSmoothingEnabled = false;
+      wctx.fillStyle = CONFIG.COLOR.BG;
+      wctx.fillRect(0, 0, vw, vh);
+    }
+    const reduced = this.score.settings.reducedEffects;
 
-    this.lighting.renderDarkness(ctx, this.player, cam, W, H);
+    cam.begin(wctx);
+    this.tileMap.render(wctx, cam, this.fog);
+    this._renderShiftWarnings(wctx);
+    this._renderDeadZones(wctx);
+    this._renderCrystalStates(wctx);
+    this._renderNotes(wctx);
+    this.collapse?.renderShadows(wctx);
+    for (const s of this.stones) s.render(wctx);
+    for (const e of this.enemies) e.renderAlways?.(wctx);
+    for (const e of this.enemies) e.render(wctx, this.timeMs);
+    if (this.boss) this.boss.render(wctx, this.timeMs);
+    if (!this.state.is(GAME_STATE.GAME_OVER)) this.player.render(wctx);
+    this.sonarSystem.render(wctx);
+    if (!reduced) this.particles.render(wctx);
+    this.collapse?.renderFalling(wctx);
+    this.lighting.renderMotes(wctx, this.player, this.timeMs);
+    cam.end(wctx);
+
+    this.lighting.renderDarkness(wctx, this.player, cam, vw, vh);
+    if (wctx !== ctx) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this._wb, 0, 0, vw, vh, 0, 0, vw * zoom, vh * zoom);
+    }
     this.fog.render(ctx, W, H);
+    this._renderCollapseHaze(ctx);
     this._renderOffscreenMarkers(ctx);
 
     if (this.state.is(GAME_STATE.FLOOR_TRANSITION)) {
       ctx.fillStyle = 'rgba(5,6,10,0.75)';
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  /** Offscreen buffer for the zoomed world view */
+  _worldBuffer(w, h) {
+    if (!this._wb || this._wb.width !== w || this._wb.height !== h) {
+      this._wb = document.createElement('canvas');
+      this._wb.width = w; this._wb.height = h;
+      this._wbCtx = this._wb.getContext('2d', { alpha: false });
+    }
+    return this._wbCtx;
+  }
+
+  /** Walls about to move flicker amber */
+  _renderShiftWarnings(ctx) {
+    const plan = this.shifting?.planned;
+    if (!plan || !plan.length) return;
+    const on = Math.floor(this.timeMs / 110) % 2 === 0;
+    ctx.strokeStyle = on ? 'rgba(245,170,60,0.75)' : 'rgba(245,170,60,0.3)';
+    ctx.lineWidth = 1;
+    for (const s of plan) {
+      for (const t of s.tiles) {
+        const x = t.tx * TS + TS / 2, y = t.ty * TS + TS / 2;
+        if (!this.fog.isVisibleWorld(x, y) && !this.tileMap.isKnown(t.tx, t.ty)) continue;
+        ctx.strokeRect(t.tx * TS + 1.5, t.ty * TS + 1.5, TS - 3, TS - 3);
+        if (on) { ctx.fillStyle = 'rgba(245,170,60,0.12)'; ctx.fillRect(t.tx * TS + 2, t.ty * TS + 2, TS - 4, TS - 4); }
+      }
+    }
+  }
+
+  /** Brown dust haze + red edge pulse while the floor collapses */
+  _renderCollapseHaze(ctx) {
+    const c = this.collapse;
+    if (!c) return;
+    const k = c.intensity;
+    if (k <= 0) return;
+    ctx.fillStyle = `rgba(90,75,60,${(k * 0.1).toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+    if (c.collapsing && !this.score.settings.reducedEffects) {
+      const a = 0.07 + 0.05 * Math.sin(this.timeMs / 220);
+      const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.62, W / 2, H / 2, H * 1.05);
+      g.addColorStop(0, 'rgba(227,75,85,0)');
+      g.addColorStop(1, `rgba(227,75,85,${a.toFixed(3)})`);
+      ctx.fillStyle = g;
       ctx.fillRect(0, 0, W, H);
     }
   }
@@ -1201,7 +1575,8 @@ export class Game {
     const list = this.boss && this.boss._alpha > 0.5 ? [...this.enemies, this.boss] : this.enemies;
     for (const e of list) {
       if (!e.alive || !e.isRevealed || e.disguised) continue;
-      const sx = e.x - cam.x, sy = e.y - cam.y;
+      const z = cam.zoom || 1;
+      const sx = (e.x - cam.x) * z, sy = (e.y - cam.y) * z;
       if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) continue;
       const cx = W / 2, cy = H / 2;
       const ang = Math.atan2(sy - cy, sx - cx);

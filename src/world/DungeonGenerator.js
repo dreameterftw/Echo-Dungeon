@@ -16,6 +16,8 @@ export const TILE = {
   SWITCH: 8,
   KEY:    9,
   WATER:  10,
+  KEY_PART: 11,
+  GEM:    12,
 };
 
 const TS = CONFIG.TILE_SIZE;
@@ -149,10 +151,13 @@ export class DungeonGenerator {
     const open   = this.floodFill(sx, sy, true);
 
     for (const k of this.findTiles(TILE.KEY))     if (!closed[k.ty * w + k.tx]) return false;
+    for (const k of this.findTiles(TILE.KEY_PART)) if (!closed[k.ty * w + k.tx]) return false;
+    for (const g of this.findTiles(TILE.GEM))     if (!closed[g.ty * w + g.tx]) return false;
     for (const c of this.findTiles(TILE.CRYSTAL)) if (!closed[c.ty * w + c.tx]) return false;
     const doors = this.findTiles(TILE.DOOR);
     if (doors.length && !doors.some(d => closed[d.ty * w + d.tx])) return false;
-    const exits = this.findTiles(TILE.EXIT);
+    // extraTargets: game-defined goals that must stay reachable (e.g. the boss chamber)
+    const exits = [...this.findTiles(TILE.EXIT), ...(this.extraTargets || [])];
     if (!exits.length || !exits.every(e => open[e.ty * w + e.tx])) return false;
     return true;
   }
@@ -245,7 +250,37 @@ export class DungeonGenerator {
       Math.abs(roomDist(a) / maxD - 0.6) - Math.abs(roomDist(b) / maxD - 0.6));
     const keyRoom = keyCandidates[0] || spawnRoom;
     this.keyRoom = keyRoom;
-    this._placeInRoom(keyRoom, TILE.KEY);
+    const parts = this.opts.keyParts || 0;
+    this.keyParts = [];
+    if (parts > 1) {
+      // Fragments scattered across distinct rooms, spread along the route
+      const pool = others.filter(r => r !== exitRoom);
+      pool.sort((a, b) => roomDist(a) - roomDist(b));
+      const used = new Set();
+      for (let i = 0; i < parts; i++) {
+        let r = null;
+        if (pool.length) {
+          // evenly spaced picks through the distance-sorted list
+          let idx = Math.min(pool.length - 1, Math.floor(((i + 0.5) / parts) * pool.length));
+          for (let k = 0; k < pool.length && used.has(pool[idx]); k++) idx = (idx + 1) % pool.length;
+          r = pool[idx];
+        }
+        if (!r) r = spawnRoom;
+        used.add(r);
+        const p = this._placeInRoom(r, TILE.KEY_PART);
+        this.keyParts.push(p);
+      }
+    } else {
+      this._placeInRoom(keyRoom, TILE.KEY);
+    }
+
+    // Optional gem: tucked into a far room that is not the exit
+    this.gemPos = null;
+    if (this.opts.gem) {
+      const gemRooms = others.filter(r => r !== exitRoom && r !== keyRoom);
+      const r = gemRooms[Math.min(gemRooms.length - 1, this._rng.int(0, 2))] || keyRoom;
+      this.gemPos = this._placeInRoom(r, TILE.GEM);
+    }
 
     // Crystals
     const crystalCount = this.opts.crystals ?? (1 + Math.floor(f * 0.5));

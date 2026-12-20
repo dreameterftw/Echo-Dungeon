@@ -18,11 +18,20 @@ export class Camera {
     this._shakeX     = 0;
     this._shakeY     = 0;
     this.shakeEnabled = true;
+
+    // Zoom: the world is drawn into a viewW x viewH buffer, then scaled to the screen
+    this.setZoom(1);
+  }
+
+  setZoom(z) {
+    this.zoom  = Math.max(1, z || 1);
+    this.viewW = Math.ceil(CONFIG.INTERNAL_WIDTH  / this.zoom);
+    this.viewH = Math.ceil(CONFIG.INTERNAL_HEIGHT / this.zoom);
   }
 
   follow(entity) {
-    const hw = CONFIG.INTERNAL_WIDTH  / 2;
-    const hh = CONFIG.INTERNAL_HEIGHT / 2;
+    const hw = this.viewW / 2;
+    const hh = this.viewH / 2;
     this._targetX = entity.x - hw;
     this._targetY = entity.y - hh;
   }
@@ -71,19 +80,19 @@ export class Camera {
     ctx.restore();
   }
 
-  /** Convert screen coords to world coords */
+  /** Convert screen (internal canvas) coords to world coords */
   screenToWorld(sx, sy) {
     return {
-      x: sx + this.x + this._shakeX,
-      y: sy + this.y + this._shakeY,
+      x: sx / this.zoom + this.x + this._shakeX,
+      y: sy / this.zoom + this.y + this._shakeY,
     };
   }
 
-  /** Convert world coords to screen coords */
+  /** Convert world coords to screen (internal canvas) coords */
   worldToScreen(wx, wy) {
     return {
-      x: wx - this.x - this._shakeX,
-      y: wy - this.y - this._shakeY,
+      x: (wx - this.x - this._shakeX) * this.zoom,
+      y: (wy - this.y - this._shakeY) * this.zoom,
     };
   }
 }
