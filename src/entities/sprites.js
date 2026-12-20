@@ -158,3 +158,103 @@ export const SCREAMER_FRAMES = [
 ];
 export const SCREAMER_PAL = { k: '#0A0506', R: '#5A2A2E', r: '#FF5C66', m: '#140608', T: '#E34B55' };
 export const SCREAMER_PAL_ALERT = { ...SCREAMER_PAL, R: '#9A3A42' };
+
+// ── Mimic: a chest. Until it isn't. ─────────────────────────
+export const MIMIC_FRAMES = [
+  [ // disguised (closed) — identical to a supply chest
+    '..............',
+    '..............',
+    '.kkkkkkkkkkkk.',
+    '.kLLLLLLLLLLk.',
+    '.kMLLLLLLLLMk.',
+    '.kMLLLggLLLMk.',
+    '.kkkkkggkkkkk.',
+    '.kMBBBggBBBMk.',
+    '.kMBBBBBBBBMk.',
+    '.kMBBBBBBBBMk.',
+    '.kkkkkkkkkkkk.',
+    '..............',
+  ],
+  [ // open — teeth and tongue
+    '.kkkkkkkkkkkk.',
+    '.kLLLLLLLLLLk.',
+    '.kMLLLLLLLLMk.',
+    '.kkwkwkwkwkwk.',
+    '.krrrrrrrrrrk.',
+    '.krrrttrrrrrk.',
+    '.krrrrtttrrrk.',
+    '.kkwkwkwkwkwk.',
+    '.kMBBBBBBBBMk.',
+    '.kMBBBBBBBBMk.',
+    '.kkkkkkkkkkkk.',
+    '..k........k..',
+  ],
+];
+export const MIMIC_PAL = {
+  k: '#05070B', L: '#6E4823', M: '#8A8F99', B: '#4A2F14', g: '#F5C842',
+  w: '#E8E2D0', r: '#5A0F18', t: '#C2405A',
+};
+
+// ── Skitterling: tiny, fast, hunts in packs ─────────────────
+export const SKITTER_FRAMES = [
+  [
+    '.k....k.',
+    '..kKKk..',
+    'kkKeeKkk',
+    '..KKKK..',
+    '.k.KK.k.',
+    'k......k',
+  ],
+  [
+    'k......k',
+    '..kKKk..',
+    '.kKeeKk.',
+    'k.KKKK.k',
+    '..kKKk..',
+    '.k....k.',
+  ],
+];
+export const SKITTER_PAL      = { k: '#0A0C08', K: '#4F5A2E', e: '#D8F27A' };
+export const SKITTER_PAL_HUNT = { k: '#0A0C08', K: '#7A3A2A', e: '#FF8A6A' };
+
+// ── Warden: armoured guard with a sonar horn ────────────────
+export const WARDEN_FRAMES = [
+  [
+    '.....kkkk.....',
+    '....kAAAAk....',
+    '...kAAhhAAk...',
+    '...kAhHHhAk...',
+    '...kAAhhAAk...',
+    '..kkAAAAAAkk..',
+    '.kPkAAAAAAkPk.',
+    '.kPkAPPPPAkPk.',
+    'kPPkAPPPPAkPPk',
+    'kPPkAAAAAAkPPk',
+    '.kkkAAAAAAkkk.',
+    '...kAAAAAAk...',
+    '...kAk..kAk...',
+    '...kAk..kAk...',
+    '..kkAk..kAkk..',
+    '..kkk....kkk..',
+  ],
+  [
+    '.....kkkk.....',
+    '....kAAAAk....',
+    '...kAAhhAAk...',
+    '...kAhHHhAk...',
+    '...kAAhhAAk...',
+    '..kkAAAAAAkk..',
+    '.kPkAAAAAAkPk.',
+    '.kPkAPPPPAkPk.',
+    'kPPkAPPPPAkPPk',
+    'kPPkAAAAAAkPPk',
+    '.kkkAAAAAAkkk.',
+    '...kAAAAAAk...',
+    '...kAk.kAk....',
+    '..kAk...kAk...',
+    '..kAkk...kAk..',
+    '.kkk......kkk.',
+  ],
+];
+export const WARDEN_PAL      = { k: '#05070A', A: '#3C4652', P: '#5A6672', h: '#B86A2A', H: '#FFB15C' };
+export const WARDEN_PAL_HUNT = { ...WARDEN_PAL, A: '#5A2F34', P: '#7A4048', H: '#FF5C66' };

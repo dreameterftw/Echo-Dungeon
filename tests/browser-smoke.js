@@ -163,10 +163,19 @@ async function clearFloor(TILE) {
     await evaluate(`__echo.input.triggerAction('pulseScream')`);
     await sleep(900);
     await shot('07-scream');
+    const stonesBefore = await evaluate(`__echo.player.stonesRemaining`);
     await evaluate(`__echo.input.triggerAction('throwStone')`);
     await sleep(800);
-    check(await evaluate(`__echo.player.stonesRemaining`) === 2, 'stone thrown');
-    await evaluate(`__echo.input.triggerAction('ability')`);
+    check(await evaluate(`__echo.player.stonesRemaining`) === stonesBefore - 1, 'stone thrown');
+    // Limited charges: abilities and screams run out
+    const charges = await evaluate(`(() => { const p = __echo.player, g = __echo; const out = [];
+      for (let i = 0; i < 5; i++) { p._abilityCd = 0; out.push(p.useAbility(g.noiseSystem, g.sonarSystem, g.timeMs, null)); }
+      return { last: out[out.length - 1], left: p.abilityCharges }; })()`);
+    check(charges.last === 'empty' && charges.left === 0, `ability charges run out (${JSON.stringify(charges)})`);
+    const screams = await evaluate(`(() => { const p = __echo.player, g = __echo; let r;
+      for (let i = 0; i < 4; i++) { g.sonarSystem._cooldowns.scream = 0; r = p.emitPulse('scream', g.sonarSystem, g.timeMs); }
+      return r; })()`);
+    check(screams === 'hoarse', 'screams run out after 3');
     await sleep(300);
     // Wall collision: try walking into a wall for 2s, player must stay on walkable tiles
     await evaluate(`__echo.input.keys['a'] = true`); await sleep(2000); await evaluate(`__echo.input.keys['a'] = false`);
@@ -288,6 +297,33 @@ async function clearFloor(TILE) {
     await sleep(300);
     check(await evaluate(`__echo.gameState`) === 'MENU', 'return home works');
     check(await evaluate(`__echo.score.getLeaderboard().length`) >= 2, 'runs saved to local leaderboard');
+
+    // New creature behaviour
+    console.log('New creatures');
+    await evaluate(`__echo.startRun('scout', { seed: 4242, floor: 3 })`);
+    await sleep(200);
+    await evaluate(`__t.dismissCard()`);
+    await sleep(300);
+    const kinds = await evaluate(`[...new Set(__echo.enemies.map(e => e.type))].sort().join(',')`);
+    check(['mimic', 'skitter', 'warden'].every(k => kinds.includes(k)), `floor 4 spawns new types (${kinds})`);
+    check(await evaluate(`__echo.enemies.filter(e => e.type === 'skitter').length`) === 3, 'skitterlings come in a pack of 3');
+    const mimic = await evaluate(`(() => { const g = __echo, m = g.enemies.find(e => e.type === 'mimic');
+      const was = m.disguised; g.player.x = m.x + 40; g.player.y = m.y; m.update(16, g); const stillHidden = m.disguised;
+      g.player.x = m.x + 15; m.update(16, g); return { was, stillHidden, now: m.state }; })()`);
+    check(mimic.was && mimic.stillHidden && mimic.now === 'hunting', `mimic waits disguised, then lunges (${JSON.stringify(mimic)})`);
+    const warden = await evaluate(`(() => { const g = __echo, w = g.enemies.find(e => e.type === 'warden');
+      g.player.x = w.x + 1; g.player.y = w.y; w._pulseTimer = 99999; w.state = 'idle';
+      for (let i = 0; i < 30; i++) w.update(16, g);
+      return w.state; })()`);
+    check(warden === 'hunting', `warden's pulse detects the player (${warden})`);
+    const skit = await evaluate(`(() => { const g = __echo, s = g.enemies.find(e => e.type === 'skitter');
+      s.state = 'idle'; g.noiseSystem.reset(); g.noiseSystem.emitNoise(s.x + 20, s.y, 0.12, 'footstep'); s.update(16, g); return s.state; })()`);
+    check(skit === 'investigating', `skitterling hears footsteps (${skit})`);
+    await evaluate(`(() => { const g = __echo, p = g.player; let i = 0; p.isInvincible = true; p._iframeTimer = 1e9;
+      for (const e of g.enemies) { if (e.type === 'mimic' || e.type === 'warden' || e.type === 'skitter') {
+        const a = i++ * 0.9; e.x = p.x + Math.cos(a) * 40; e.y = p.y + Math.sin(a) * 30; e.revealedUntil = g.timeMs + 99999; } } })()`);
+    await sleep(500);
+    await shot('17-new-creatures');
 
     // Mobile layout
     console.log('Mobile');

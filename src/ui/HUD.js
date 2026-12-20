@@ -112,10 +112,13 @@ export class HUD {
     const s = game.sonarSystem;
     this._slot('whisper', s.getCooldownFraction('whisper'));
     this._slot('normal',  s.getCooldownFraction('normal'));
-    this._slot('scream',  s.getCooldownFraction('scream'));
+    this._slot('scream',  p.screamCharges > 0 ? s.getCooldownFraction('scream') : 1);
+    this._set('screamLabel', p.screamCharges, v => {
+      this._slots.scream.el.querySelector('.slot-label').textContent = `Scream ×${v}`;
+    });
     this._slot('stone',   p.stonesRemaining > 0 ? 0 : 1);
     this._slot('ability', p.abilityCooldownFraction);
-    this._set('abilityName', p.classData.abilityName, v => {
+    this._set('abilityName', `${p.classData.abilityName} ×${p.abilityCharges}`, v => {
       this._slots.ability.el.querySelector('.slot-label').textContent = v;
     });
 

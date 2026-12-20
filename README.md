@@ -36,13 +36,19 @@ Find the **key**, open the **sealed door**, and take the **stairs** down. Five f
 - **Listener**: blind and hunts sound. Distract it with stones.
 - **Stalker**: patrols and sees in a cone. Break line of sight.
 - **Screamer**: if it notices you, it shrieks and alerts everything nearby.
+- **Mimic** (floor 2+): looks exactly like a supply chest, even on sonar. Real chests show an `[E]` prompt; Mimics don't.
+- **Skitterlings** (floor 2+): fast packs of three that hear your footsteps but lose interest quickly.
+- **Warden** (floor 4+): a slow guard that sends out its own sonar pulses. If the red ring sweeps over you in its line of sight, it hunts you. Its pulses also reveal the map to you.
+
+### Limited resources
+Each floor you get **3 screams** and a few **class-ability charges** (Sneak 3, Scout 2, Trickster 3). Health does **not** come back between floors; only chests heal.
 
 ### Classes
 | Class | Passive | Ability (C) |
 |---|---|---|
-| Sneak | Nearly silent footsteps | Silent Pulse: a pulse that makes no noise |
-| Scout | +30% pulse range | Deep Sonar: huge reveal at normal noise |
-| Trickster | 8 stones | Decoy Echo: throw a sound where you aim |
+| Sneak | Nearly silent footsteps, 3 stones | Silent Pulse ×3 per floor: a pulse that makes no noise |
+| Scout | +30% pulse range, 2 stones | Deep Sonar ×2 per floor: huge reveal at normal noise |
+| Trickster | 5 stones | Decoy Echo ×3 per floor: throw a sound where you aim |
 
 ### Floors
 1. **The Forgotten Entry**: tutorial, Listeners

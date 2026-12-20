@@ -191,6 +191,18 @@ export class AudioManager {
         this._playNoise(0.1, 0.2, t, 0.3);
         this._playTone(250, 0.1, 0.3, 'sawtooth', t + 0.05, 0.25);
         break;
+      case 'mimic':      // wooden snap + growl
+        this._playNoise(0.25, 0.12, t, 0.1);
+        this._playTone(95, 0.2, 0.5, 'sawtooth', t + 0.05, 0.4);
+        break;
+      case 'skitter':    // chittering
+        for (let i = 0; i < 5; i++) this._playTone(2400 + Math.random() * 800, 0.04, 0.03, 'square', t + i * 0.04, 0.02);
+        break;
+      case 'warden':     // the horn
+        this._playTone(146, 0.16, 0.9, 'sawtooth', t, 0.7);
+        this._playTone(147.5, 0.12, 0.9, 'square', t + 0.02, 0.7);
+        this._playTone(73, 0.12, 1.0, 'sine', t, 0.8);
+        break;
       case 'screamer':
         // Off-key opera note
         this._playTone(587, 0.25, 1.2, 'sawtooth', t, 0.8);
@@ -236,6 +248,17 @@ export class AudioManager {
         case 'screamer':     // wheezing breath
           this._playNoise(0.07 * vol, 0.9, t, 0.6, dest);
           this._playTone(agitated ? 420 : 160, 0.03 * vol, 0.8, 'sine', t + 0.1, 0.5, dest);
+          break;
+        case 'skitter':      // scurrying ticks
+          for (let i = 0; i < 3; i++) this._playTone(3000 + Math.random() * 1000, 0.025 * vol, 0.02, 'square', t + i * 0.05, 0.015, dest);
+          break;
+        case 'warden':       // armour clank
+          this._playTone(220, 0.06 * vol, 0.15, 'square', t, 0.1, dest);
+          this._playTone(110, 0.12 * vol, 0.2, 'triangle', t, 0.15, dest);
+          break;
+        case 'mimic':        // wet chomping (only while active)
+          this._playNoise(0.1 * vol, 0.06, t, 0.05, dest);
+          this._playNoise(0.1 * vol, 0.06, t + 0.12, 0.05, dest);
           break;
         case 'boss':         // detuned choir hum
           this._playTone(110, 0.08 * vol, 1.6, 'sine', t, 1.0, dest);
